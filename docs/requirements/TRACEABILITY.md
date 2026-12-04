@@ -1,3 +1,15 @@
+# One-command release script (2026-12-04)
+
+`FR-UPD-04`, `FR-UPD-15`, `TM-19`, ADR-032 revision 2 §12; [usage](../release/RELEASING.md).
+
+- `scripts/Start-PCStewardRelease.ps1`, covered by `ReleaseStartBoundaryTests`, which checks that the script:
+  - runs only on `phase/4-beta`, in Windows PowerShell 5.1, not elevated;
+  - never signs, deletes, tags or force-pushes;
+  - takes the release commit from local git, and checks the merge's parents;
+  - waits for the owner's confirmation before any push, merge, workflow start or checkout;
+  - publishes only through the commit's own `Publish-PCStewardRelease.ps1`, from a checkout of that commit.
+- `ReleaseStartScriptTests` (Windows PowerShell 5.1) checks that the script parses without errors, and that its version edit changes exactly VersionPrefix and one STATUS paragraph, keeps encoding and line endings, and refuses a stale version.
+
 # Council scan fixes (2026-12-04)
 
 `FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-034; [review](../review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md).
