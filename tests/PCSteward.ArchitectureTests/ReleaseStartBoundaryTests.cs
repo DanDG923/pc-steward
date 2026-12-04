@@ -53,6 +53,7 @@ public sealed class ReleaseStartBoundaryTests
         // A run or draft is used only if it is at that commit.
         StringAssert.Contains(start, "[string]$run.head_sha -cne $commit");
         StringAssert.Contains(start, "if ([string]$existing[0].target_commitish -cne $commit)");
+        StringAssert.Contains(start, "throw \"A draft release $tag already exists, made before $Version was on $releaseBranch.");
         // The version change is exactly two files.
         StringAssert.Contains(start, "if ($changed.Count -ne 2)");
     }

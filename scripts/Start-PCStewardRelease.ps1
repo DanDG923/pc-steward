@@ -122,6 +122,8 @@ $openPr = @()
 $bumpNeeded = $baseVersion -cne $Version
 if ($bumpNeeded) {
     if ([version]$Version -le [version]$baseVersion) { throw "Version $Version is not above $baseVersion, the version on $releaseBranch." }
+    # A draft made before the version commit exists cannot be at the release commit: refused now, not after a full build.
+    if (@($releases | Where-Object { $_.tag_name -ceq $tag }).Count -gt 0) { throw "A draft release $tag already exists, made before $Version was on $releaseBranch. Delete it on GitHub, then run this script again." }
     $openPr = Get-PCStewardJson @('pr', 'list', '--repo', $repository, '--head', $versionBranch, '--base', $releaseBranch, '--state', 'open', '--json', 'number,headRefOid,url')
     if ($openPr.Count -eq 0) {
         $remoteBranch = Invoke-PCStewardGit @('ls-remote', '--heads', 'origin', $versionBranch)
