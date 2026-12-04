@@ -54,8 +54,17 @@ public sealed class ReleaseStartBoundaryTests
         StringAssert.Contains(start, "[string]$run.head_sha -cne $commit");
         StringAssert.Contains(start, "if ([string]$existing[0].target_commitish -cne $commit)");
         StringAssert.Contains(start, "throw \"A draft release $tag already exists, made before $Version was on $releaseBranch.");
-        // The version change is exactly two files.
+        // The version change is exactly two files, and the commit merged is checked as exactly that change from local git,
+        // whether this run made it or an open pull request is reused (Codex review of PR #178, P1).
         StringAssert.Contains(start, "if ($changed.Count -ne 2)");
+        int check = start.IndexOf("    Assert-PCStewardVersionChange $bumpCommit\n", StringComparison.Ordinal);
+        Assert.IsGreaterThan(0, check, "the version commit is not checked before merging");
+        Assert.IsLessThan(start.IndexOf("'pr', 'merge'", start.IndexOf("Assert-PCStewardVersionChange $bumpCommit", StringComparison.Ordinal), StringComparison.Ordinal), check);
+        Assert.IsGreaterThan(start.LastIndexOf("if ($openPr.Count -gt 0) {", StringComparison.Ordinal), check, "the check must cover a reused pull request too");
+        StringAssert.Contains(start, "if (($files -join '|') -cne 'Directory.Build.props|docs/STATUS.md')");
+        StringAssert.Contains(start, "& git -C $repositoryRoot merge-base --is-ancestor $parent \"origin/$releaseBranch\"");
+        // Every attempt signs into its own new folder, so a rerun after a failed attempt works (Codex review of PR #178, P2).
+        StringAssert.Contains(start, "$work = Join-Path ([IO.Path]::GetFullPath($WorkRoot)) \"release-$Version-$stamp\"");
     }
 
     [TestMethod]

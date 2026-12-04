@@ -5,8 +5,8 @@ param(
     # One paragraph for docs/STATUS.md and the version commit: what this release carries. Needed only while the version
     # number is not yet on phase/4-beta.
     [string]$Notes,
-    # A new folder for the downloaded payload and the signed release. Default: a new folder under
-    # %LOCALAPPDATA%\PCSteward-Release.
+    # Where the downloaded payload and the signed release go: each attempt uses a new release-<version>-<time> folder inside
+    # it, so running the same command again after a failed attempt works. Default: %LOCALAPPDATA%\PCSteward-Release.
     [string]$WorkRoot,
     # Only read and report where the release stands. Nothing is pushed, merged, started or signed.
     [switch]$CheckOnly
@@ -48,9 +48,11 @@ $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::Inv
 if ($Version -cnotmatch '\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z') { throw 'Version must be major.minor.patch, for example 0.1.21.' }
 $tag = "v$Version"
 if ($Notes -and $Notes -match '[\r\n]') { throw 'Notes must be one paragraph (no line breaks).' }
-if (!$WorkRoot) { $WorkRoot = Join-Path $releaseFolder "release-$Version-$stamp" }
-$work = [IO.Path]::GetFullPath($WorkRoot)
-if (Test-Path -LiteralPath $work) { throw "WorkRoot already exists: $work" }
+# Codex review of PR #178 (P2): Publish-PCStewardRelease.ps1 needs a new folder, and an attempt that fails after making it
+# (a missed YubiKey touch) leaves it behind, so every attempt gets its own folder inside WorkRoot.
+if (!$WorkRoot) { $WorkRoot = $releaseFolder }
+$work = Join-Path ([IO.Path]::GetFullPath($WorkRoot)) "release-$Version-$stamp"
+if (Test-Path -LiteralPath $work) { throw "The work folder already exists: $work. Run the command again." }
 
 # git and gh, with their exit codes checked. Their error output goes straight to the window (never redirected: under
 # Windows PowerShell 5.1 a redirected native error line becomes a terminating error).
@@ -99,6 +101,28 @@ function Start-PCStewardWorkflow([string]$Workflow, [string[]]$Inputs) {
 function Remove-PCStewardCheckout([string]$Path) {
     & git -C $repositoryRoot worktree remove --force $Path
     if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the temporary checkout $Path (a file was in use). Nothing else is affected; to tidy up later, delete that folder if it is still there, then run: git worktree prune" }
+}
+# Codex review of PR #178 (P1, TM-19): the version pull request must be exactly what this script makes, however it came to
+# exist (made by this run, or an open one reused from an earlier run that anyone with push access could have changed). Read
+# from local git on the exact commit that is then merged (--match-head-commit): one commit whose parent is in the release
+# branch's history, changing only Directory.Build.props (VersionPrefix only, to this version) and docs/STATUS.md (lines added
+# at the top only). Anything else, such as a change to a release script that would then run on this PC, is refused.
+function Assert-PCStewardVersionChange([string]$BumpCommit) {
+    $null = Invoke-PCStewardGit @('fetch', '--quiet', 'origin', $releaseBranch)
+    $parents = @((Invoke-PCStewardGit @('rev-list', '--parents', '-n', '1', $BumpCommit)) -split ' ')
+    if ($parents.Count -ne 2) { throw "The version commit $BumpCommit is not a single commit with one parent. Nothing was merged." }
+    $parent = $parents[1]
+    & git -C $repositoryRoot merge-base --is-ancestor $parent "origin/$releaseBranch"
+    if ($LASTEXITCODE -ne 0) { throw "The version commit $BumpCommit is not on top of $releaseBranch. Nothing was merged." }
+    $files = @((Invoke-PCStewardGit @('diff', '--name-only', $parent, $BumpCommit)) -split "`n" | Where-Object { $_ } | Sort-Object)
+    if (($files -join '|') -cne 'Directory.Build.props|docs/STATUS.md') { throw "The version pull request changes $($files -join ', '), not only Directory.Build.props and docs/STATUS.md. Nothing was merged." }
+    $oldVersion = Get-PCStewardVersionPrefix $parent
+    $oldProps = Invoke-PCStewardGit @('show', "${parent}:Directory.Build.props")
+    $newProps = Invoke-PCStewardGit @('show', "${BumpCommit}:Directory.Build.props")
+    if ($newProps -cne $oldProps.Replace("<VersionPrefix>$oldVersion</VersionPrefix>", "<VersionPrefix>$Version</VersionPrefix>")) { throw "The version pull request changes more of Directory.Build.props than VersionPrefix $oldVersion to $Version. Nothing was merged." }
+    $oldStatus = Invoke-PCStewardGit @('show', "${parent}:docs/STATUS.md")
+    $newStatus = Invoke-PCStewardGit @('show', "${BumpCommit}:docs/STATUS.md")
+    if (!$newStatus.EndsWith($oldStatus, [StringComparison]::Ordinal) -or !$newStatus.StartsWith("**Release $Version (", [StringComparison]::Ordinal)) { throw "The version pull request changes docs/STATUS.md other than adding the release entry at the top. Nothing was merged." }
 }
 function Wait-PCStewardRun([long]$RunId, [string]$What) {
     Write-Host "Waiting for $What (run $RunId): https://github.com/$repository/actions/runs/$RunId"
@@ -219,6 +243,7 @@ if ($bumpNeeded) {
     if ($LASTEXITCODE -ne 0) { throw "The required checks on pull request #$prNumber did not pass. Fix them, then run this script again." }
 
     $null = Invoke-PCStewardGit @('fetch', '--quiet', 'origin', $releaseBranch)
+    Assert-PCStewardVersionChange $bumpCommit
     $mergeBase = Invoke-PCStewardGit @('rev-parse', "origin/$releaseBranch")
     $null = Invoke-PCStewardGh @('pr', 'merge', $prNumber, '--repo', $repository, '--merge', '--match-head-commit', $bumpCommit, '--subject', "Merge pull request #${prNumber}: Release ${Version}: VersionPrefix")
     $null = Invoke-PCStewardGit @('fetch', '--quiet', 'origin', $releaseBranch)

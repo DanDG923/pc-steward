@@ -54,9 +54,30 @@ public sealed class ReleaseStartScriptTests
             foreach (string check in new[] { "propsExact", "propsChanged", "propsShapeKept", "statusExact", "statusShapeKept" })
                 Assert.IsTrue(edited.GetProperty(check).GetBoolean(), $"{check}: {edited}");
             Assert.IsTrue(results.GetProperty("staleRefused").GetBoolean(), "an unexpected VersionPrefix is refused");
+
+            // Codex review of PR #178 (P1, TM-19): only the script's own version change is merged, however the pull request
+            // came to exist; a reused pull request that changes anything else (a release script above all) is refused.
+            foreach (JsonProperty function in results.GetProperty("functions").EnumerateObject())
+                Assert.AreEqual(1, function.Value.GetInt32(), function.Name);
+            JsonElement change = results.GetProperty("versionChange");
+            Assert.IsTrue(change.GetProperty("good").GetProperty("accepted").GetBoolean(), change.GetProperty("good").ToString());
+            foreach ((string name, string reason) in new[]
+            {
+                ("extraFile", "not only Directory.Build.props and docs/STATUS.md"),
+                ("moreProps", "more of Directory.Build.props than VersionPrefix"),
+                ("statusMiddle", "other than adding the release entry at the top"),
+                ("stacked", "is not on top of phase/4-beta"),
+            })
+            {
+                Assert.IsFalse(change.GetProperty(name).GetProperty("accepted").GetBoolean(), name);
+                StringAssert.Contains(change.GetProperty(name).GetProperty("message").GetString(), reason, name);
+            }
         }
         finally
         {
+            // git writes its object files read-only.
+            foreach (FileInfo file in work.EnumerateFiles("*", SearchOption.AllDirectories))
+                file.Attributes = FileAttributes.Normal;
             work.Delete(recursive: true);
         }
     }
