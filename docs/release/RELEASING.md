@@ -40,3 +40,5 @@ Fix what it names, then run the same command again. It carries on where it stopp
 It never deletes a release, tag or branch. A draft at the wrong commit, or a leftover `release/<version>` branch with no pull request, is yours to delete on GitHub.
 
 Each attempt signs into its own new `release-<version>-<time>` folder under `%LOCALAPPDATA%\PCSteward-Release`, or under `-WorkRoot` if you give one. So running the same command again never meets a folder left by a failed attempt. The signed files stay there, and so does the checkout of a failed attempt.
+
+After a successful attempt the script removes its temporary checkouts. OneDrive marks the folders of git's record of a checkout (under `.git\worktrees`) read-only, and git cannot delete those, so the script clears that flag on the record's folders and lets `git worktree prune` finish. If anything is still left, it only warns: the release is already published.

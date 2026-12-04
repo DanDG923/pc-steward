@@ -72,12 +72,19 @@ public sealed class ReleaseStartScriptTests
                 Assert.IsFalse(change.GetProperty(name).GetProperty("accepted").GetBoolean(), name);
                 StringAssert.Contains(change.GetProperty(name).GetProperty("message").GetString(), reason, name);
             }
+
+            // Releases 0.1.21 and 0.1.22: a temporary checkout whose git record has read-only folders (as OneDrive makes
+            // them) defeats git alone, and is removed completely, without a warning, by the script's cleanup.
+            JsonElement cleanup = results.GetProperty("checkoutCleanup");
+            foreach (string check in new[] { "controlFailed", "checkoutRemoved", "recordRemoved" })
+                Assert.IsTrue(cleanup.GetProperty(check).GetBoolean(), $"{check}: {cleanup}");
+            Assert.AreEqual(0, cleanup.GetProperty("warnings").GetArrayLength(), cleanup.ToString());
         }
         finally
         {
-            // git writes its object files read-only.
-            foreach (FileInfo file in work.EnumerateFiles("*", SearchOption.AllDirectories))
-                file.Attributes = FileAttributes.Normal;
+            // git writes its object files read-only, and the cleanup case makes read-only folders.
+            foreach (FileSystemInfo entry in work.EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+                entry.Attributes &= ~FileAttributes.ReadOnly;
             work.Delete(recursive: true);
         }
     }

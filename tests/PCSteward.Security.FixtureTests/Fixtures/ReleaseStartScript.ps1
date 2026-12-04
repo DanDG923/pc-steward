@@ -60,12 +60,13 @@ if ($loop.Count -eq 1) {
 # throwaway clone whose origin has a phase/4-beta branch. Only a single commit on top of the branch that changes exactly
 # VersionPrefix and adds the STATUS entry at the top passes; each other shape is refused.
 $functions = @{}
-foreach ($name in 'Invoke-PCStewardTool', 'Invoke-PCStewardGit', 'Get-PCStewardVersionPrefix', 'Assert-PCStewardVersionChange') {
+foreach ($name in 'Invoke-PCStewardTool', 'Invoke-PCStewardGit', 'Get-PCStewardVersionPrefix', 'Assert-PCStewardVersionChange', 'Remove-PCStewardCheckout') {
     $definition = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
     $functions[$name] = $definition.Count
     if ($definition.Count -eq 1) { Invoke-Expression $definition[0].Extent.Text }
 }
 $versionChange = $null
+$checkoutCleanup = $null
 if (@($functions.Values | Where-Object { $_ -ne 1 }).Count -eq 0) {
     $identity = @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false')
     function Invoke-FixtureGit([string]$Repository, [string[]]$Arguments) {
@@ -111,6 +112,33 @@ if (@($functions.Values | Where-Object { $_ -ne 1 }).Count -eq 0) {
         statusMiddle = Test-FixtureCommit (New-FixtureCommit { [IO.File]::AppendAllText($statusPath, "Changed at the end.`n") })
         stacked = Test-FixtureCommit (New-FixtureCommit {} $good)
     }
+
+    # Releases 0.1.21 and 0.1.22: OneDrive marks folders read-only, so git deleted the temporary checkout but not its record
+    # under .git\worktrees. Two checkouts get read-only records like that: git alone fails on one (the control), and
+    # Remove-PCStewardCheckout removes the other without a warning.
+    function New-FixtureCheckout([string]$Name) {
+        $path = Join-Path $WorkRoot $Name
+        $null = Invoke-FixtureGit $repositoryRoot @('worktree', 'add', '--quiet', '--detach', $path, 'origin/phase/4-beta')
+        $null = Invoke-FixtureGit $path @('commit', '--quiet', '--allow-empty', '-m', 'in the checkout')
+        $record = Invoke-FixtureGit $path @('rev-parse', '--absolute-git-dir')
+        foreach ($folder in @(Get-Item -LiteralPath $record -Force) + @(Get-ChildItem -LiteralPath $record -Recurse -Force -Directory)) {
+            $folder.Attributes = $folder.Attributes -bor [IO.FileAttributes]::ReadOnly
+        }
+        @{ path = $path; record = $record }
+    }
+    $control = New-FixtureCheckout 'checkout-control'
+    $ErrorActionPreference = 'Continue'
+    & git -C $repositoryRoot worktree remove --force $control.path 2>$null
+    $controlExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $cleaned = New-FixtureCheckout 'checkout-cleaned'
+    $warnings = @(Remove-PCStewardCheckout $cleaned.path 3>&1)
+    $checkoutCleanup = [ordered]@{
+        controlFailed = $controlExit -ne 0 -and (Test-Path -LiteralPath $control.record)
+        checkoutRemoved = -not (Test-Path -LiteralPath $cleaned.path)
+        recordRemoved = -not (Test-Path -LiteralPath $cleaned.record)
+        warnings = @($warnings | ForEach-Object { "$_" })
+    }
 }
 
 [IO.File]::WriteAllText((Join-Path $WorkRoot 'results.json'), ([ordered]@{
@@ -121,4 +149,5 @@ if (@($functions.Values | Where-Object { $_ -ne 1 }).Count -eq 0) {
             staleRefused = $staleRefused
             functions = $functions
             versionChange = $versionChange
+            checkoutCleanup = $checkoutCleanup
         } | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))

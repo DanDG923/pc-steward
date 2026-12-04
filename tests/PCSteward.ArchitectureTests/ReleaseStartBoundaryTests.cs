@@ -95,10 +95,13 @@ public sealed class ReleaseStartBoundaryTests
         StringAssert.Contains(start, "$windowsPowerShell = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'");
         StringAssert.Contains(start, "& $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $publishScript -RunId $runId -Commit $commit -WorkRoot $work");
         Assert.AreEqual(1, Regex.Count(start, @"& \$windowsPowerShell"));
-        // Removing a temporary checkout only warns on failure (first real release, 0.1.21: a file under .git was briefly in
-        // use after the release was already published), and the release checkout is removed only after publishing succeeded.
+        // Removing a temporary checkout only warns on failure (releases 0.1.21 and 0.1.22: OneDrive's read-only folders under
+        // .git, after the release was already published), and the release checkout is removed only after publishing
+        // succeeded. Its recovery only clears read-only flags and lets git prune: nothing is deleted by the script itself.
         Assert.AreEqual(1, Regex.Count(start, @"'worktree', 'remove'|worktree remove"));
-        StringAssert.Contains(start, "if ($LASTEXITCODE -ne 0) { Write-Warning \"Could not remove the temporary checkout $Path");
+        Assert.AreEqual(1, Regex.Count(start, @"worktree prune 2>"));
+        Assert.IsFalse(Regex.IsMatch(start, @"Remove-Item -LiteralPath \$(record|Path|checkout)|\.Delete\("), "the script deletes a checkout or git record itself");
+        StringAssert.Contains(start, "Write-Warning \"Could not remove the temporary checkout $Path.");
         Assert.IsLessThan(start.IndexOf("Remove-PCStewardCheckout $checkout", StringComparison.Ordinal),
             start.IndexOf("if ($LASTEXITCODE -ne 0) { throw \"Publishing did not finish", StringComparison.Ordinal));
         // gh's own sign-in is never handed to the publisher, which keeps its own fine-grained token.
