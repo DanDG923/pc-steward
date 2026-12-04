@@ -417,9 +417,14 @@ public sealed partial class WingetUpdateSourceConnector : IUpdateSourceConnector
         List<WingetAvailableUpdateRecord> records = []; List<string> warnings = [];
         string[] lines = output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (output.Contains("No applicable upgrade found", StringComparison.OrdinalIgnoreCase)) return new(providerVersion, [], providerVersion is null ? ["winget:provider-version-unavailable"] : []);
-        // When no installed app is linked to the source at all (the Microsoft Store source on a PC whose only Store app has no update
-        // yet), WinGet prints only this line and exits 0. Accepted only as the whole output, never inside a table.
-        if (lines.Length == 1 && string.Equals(lines[0].Trim(), "No installed package found matching input criteria.", StringComparison.Ordinal)) return new(providerVersion, [], providerVersion is null ? ["winget:provider-version-unavailable"] : []);
+        // When no installed app has an update from the source (the Microsoft Store source on a PC whose only Store app has no update
+        // yet), WinGet prints this line and exits 0. Owner report 2026-12-04 (0.1.21): with nothing to update from the WinGet
+        // source, WinGet follows it with its unknown-versions notice, which was read as unrecognised output, so the source fell back
+        // to the 25 Nov results on every check. Accepted only as the first line, followed by nothing but the exact count, pin and
+        // unknown-version notices; never inside or next to a table.
+        if (lines.Length >= 1 && string.Equals(lines[0].Trim(), "No installed package found matching input criteria.", StringComparison.Ordinal) &&
+            lines.Skip(1).All(line => IsUpgradeNotice(line) && !string.Equals(line.Trim(), ExplicitTargetingLine, StringComparison.Ordinal)))
+            return new(providerVersion, [], providerVersion is null ? ["winget:provider-version-unavailable"] : []);
         int separator = TableSeparator(lines);
         if (separator < 1)
         {

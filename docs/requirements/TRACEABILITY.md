@@ -10,6 +10,10 @@
   - publishes only through the commit's own `Publish-PCStewardRelease.ps1`, from a checkout of that commit.
 - `ReleaseStartScriptTests` (Windows PowerShell 5.1) checks that the script parses without errors, and that its version edit changes exactly VersionPrefix and one STATUS paragraph, keeps encoding and line endings, and refuses a stale version.
 
+# WinGet "no updates" with a notice (2026-12-04)
+
+- `FR-UPD-01`, `FR-UI-05`: `WingetInstalledInventoryProviderTests.TheNoLinkedPackageLineWithOnlyWingetNoticesMeansNoUpdates` (real 1.29.380 output on 0.1.21: no updates, plus the unknown-version notice; also the pin notice) and `TheNoLinkedPackageLineIsNotAcceptedWithOtherOutputOrAFailingExit` (another trailing line or the explicit-targeting line is still unrecognised output).
+
 # Council scan fixes (2026-12-04)
 
 `FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-034; [review](../review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md).
