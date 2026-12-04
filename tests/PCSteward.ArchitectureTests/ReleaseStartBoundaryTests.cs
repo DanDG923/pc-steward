@@ -86,6 +86,12 @@ public sealed class ReleaseStartBoundaryTests
         StringAssert.Contains(start, "$windowsPowerShell = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'");
         StringAssert.Contains(start, "& $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $publishScript -RunId $runId -Commit $commit -WorkRoot $work");
         Assert.AreEqual(1, Regex.Count(start, @"& \$windowsPowerShell"));
+        // Removing a temporary checkout only warns on failure (first real release, 0.1.21: a file under .git was briefly in
+        // use after the release was already published), and the release checkout is removed only after publishing succeeded.
+        Assert.AreEqual(1, Regex.Count(start, @"'worktree', 'remove'|worktree remove"));
+        StringAssert.Contains(start, "if ($LASTEXITCODE -ne 0) { Write-Warning \"Could not remove the temporary checkout $Path");
+        Assert.IsLessThan(start.IndexOf("Remove-PCStewardCheckout $checkout", StringComparison.Ordinal),
+            start.IndexOf("if ($LASTEXITCODE -ne 0) { throw \"Publishing did not finish", StringComparison.Ordinal));
         // gh's own sign-in is never handed to the publisher, which keeps its own fine-grained token.
         Assert.IsFalse(Regex.IsMatch(start, @"auth', 'token'|GH_TOKEN|GITHUB_TOKEN"), "a GitHub token is read or passed on");
     }

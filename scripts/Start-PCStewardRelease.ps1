@@ -94,6 +94,12 @@ function Start-PCStewardWorkflow([string]$Workflow, [string[]]$Inputs) {
         if ($attempt -ge 36) { throw "$Workflow was started but no run appeared within 3 minutes. Check the Actions page, then run this script again." }
     }
 }
+# Remove a temporary checkout. Only a warning if it fails: OneDrive or another program can briefly hold a file under .git,
+# and by then the work is already done (the version commit is pushed, or the release is published).
+function Remove-PCStewardCheckout([string]$Path) {
+    & git -C $repositoryRoot worktree remove --force $Path
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the temporary checkout $Path (a file was in use). Nothing else is affected; to tidy up later, delete that folder if it is still there, then run: git worktree prune" }
+}
 function Wait-PCStewardRun([long]$RunId, [string]$What) {
     Write-Host "Waiting for $What (run $RunId): https://github.com/$repository/actions/runs/$RunId"
     & gh run watch $RunId --repo $repository --exit-status --interval 30
@@ -190,7 +196,7 @@ if ($bumpNeeded) {
             $bumpCommit = (Invoke-PCStewardTool 'git' @('-C', $bumpTree, 'rev-parse', 'HEAD')).Trim()
             $null = Invoke-PCStewardTool 'git' @('-C', $bumpTree, 'push', '--quiet', 'origin', "HEAD:refs/heads/$versionBranch")
         } finally {
-            $null = Invoke-PCStewardGit @('worktree', 'remove', '--force', $bumpTree)
+            Remove-PCStewardCheckout $bumpTree
         }
         # The notes go in files, never on a command line: Windows PowerShell 5.1 does not escape quotes in native arguments.
         $bodyFile = Join-Path $releaseFolder "pull-request-$Version-$stamp.md"
@@ -269,5 +275,5 @@ $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\
 Write-Host 'Signing and publishing. Have the YubiKey ready: its PIN, then a touch for each signature.'
 & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $publishScript -RunId $runId -Commit $commit -WorkRoot $work
 if ($LASTEXITCODE -ne 0) { throw "Publishing did not finish (exit code $LASTEXITCODE); the release is still a draft. The checkout is kept at $checkout. Fix the cause, then run this script again." }
-$null = Invoke-PCStewardGit @('worktree', 'remove', '--force', $checkout)
+Remove-PCStewardCheckout $checkout
 Write-Host "Released PC Steward $Version as $tag at $commit. The signed files are in $work."
