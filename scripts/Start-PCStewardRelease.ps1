@@ -96,11 +96,23 @@ function Start-PCStewardWorkflow([string]$Workflow, [string[]]$Inputs) {
         if ($attempt -ge 36) { throw "$Workflow was started but no run appeared within 3 minutes. Check the Actions page, then run this script again." }
     }
 }
-# Remove a temporary checkout. Only a warning if it fails: OneDrive or another program can briefly hold a file under .git,
-# and by then the work is already done (the version commit is pushed, or the release is published).
+# Remove a temporary checkout. OneDrive marks folders read-only, and git cannot delete a read-only folder, so on releases
+# 0.1.21 and 0.1.22 git deleted the checkout but left its own record of it (.git\worktrees\<name>, inside OneDrive)
+# half-deleted, and failed. When that happens, the read-only flag is cleared on that record's folders only (nothing is
+# deleted here) and git prunes it. Still only a warning if anything is left: by then the work is already done (the version
+# commit is pushed, or the release is published).
 function Remove-PCStewardCheckout([string]$Path) {
-    & git -C $repositoryRoot worktree remove --force $Path
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the temporary checkout $Path (a file was in use). Nothing else is affected; to tidy up later, delete that folder if it is still there, then run: git worktree prune" }
+    # Windows PowerShell 5.1 turns a native program's error output into a terminating error under Stop; git's is not needed.
+    $ErrorActionPreference = 'Continue'
+    $record = (& git -C $Path rev-parse --absolute-git-dir 2>$null | Select-Object -First 1)
+    & git -C $repositoryRoot worktree remove --force $Path 2>$null
+    if ($LASTEXITCODE -ne 0 -and $record -and (Test-Path -LiteralPath $record)) {
+        foreach ($folder in @(Get-Item -LiteralPath $record -Force) + @(Get-ChildItem -LiteralPath $record -Recurse -Force -Directory)) {
+            if ($folder.Attributes -band [IO.FileAttributes]::ReadOnly) { $folder.Attributes = $folder.Attributes -band -bnot [IO.FileAttributes]::ReadOnly }
+        }
+        & git -C $repositoryRoot worktree prune 2>$null
+    }
+    if ((Test-Path -LiteralPath $Path) -or ($record -and (Test-Path -LiteralPath $record))) { Write-Warning "Could not remove the temporary checkout $Path. Nothing else is affected; to tidy up later, delete that folder if it is still there, then run: git worktree prune" }
 }
 # Codex review of PR #178 (P1, TM-19): the version pull request must be exactly what this script makes, however it came to
 # exist (made by this run, or an open one reused from an earlier run that anyone with push access could have changed). Read

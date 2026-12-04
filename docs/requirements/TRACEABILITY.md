@@ -9,6 +9,7 @@
   - waits for the owner's confirmation before any push, merge, workflow start or checkout;
   - publishes only through the commit's own `Publish-PCStewardRelease.ps1`, from a checkout of that commit.
 - `ReleaseStartScriptTests` (Windows PowerShell 5.1) checks that the script parses without errors, and that its version edit changes exactly VersionPrefix and one STATUS paragraph, keeps encoding and line endings, and refuses a stale version.
+- `ReleaseStartScriptTests` also runs `Remove-PCStewardCheckout` on a checkout whose git record has read-only folders, as OneDrive makes them (releases 0.1.21 and 0.1.22): git alone fails, and the function removes the checkout and its record without a warning. `ReleaseStartBoundaryTests` checks that the cleanup deletes nothing itself and only warns.
 
 # Dependency servicing for 0.1.22 (2026-12-04)
 
