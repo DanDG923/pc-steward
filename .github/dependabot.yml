@@ -6,12 +6,17 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
+    ignore:
+      # Windows App SDK 2.x needs the Windows App Runtime 2.x on the PC, which nothing checks or installs yet: the move is its
+      # own servicing task with an owner decision (2026-12-04, PR #174 closed). 1.8 servicing updates still come through.
+      - dependency-name: 'Microsoft.WindowsAppSDK'
+        update-types: ['version-update:semver-major']
     groups:
       mstest:
         patterns: ['Microsoft.NET.Test.Sdk', 'MSTest.*']
       sqlite:
-        # The e_sqlite3 pin must stay at or above what Microsoft.Data.Sqlite needs.
-        patterns: ['Microsoft.Data.Sqlite*', 'SQLitePCLRaw.*']
+        # The SQLite pin (the native engine) must stay at or above what Microsoft.Data.Sqlite's SQLitePCLRaw brings.
+        patterns: ['Microsoft.Data.Sqlite*', 'SQLitePCLRaw.*', 'SQLite']
       winget:
         patterns: ['Microsoft.WindowsPackageManager.*']
   - package-ecosystem: github-actions

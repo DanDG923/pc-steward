@@ -236,8 +236,8 @@ Apache License
 function Get-PCStewardLicenceMap {
     $ms = ([string][char]0x00A9) + ' Microsoft Corporation. All rights reserved.'
     [ordered]@{
-        'Microsoft.Data.Sqlite/10.0.14' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.data.sqlite.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = $ms }
-        'Microsoft.Data.Sqlite.Core/10.0.14' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.data.sqlite.core.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = $ms }
+        'Microsoft.Data.Sqlite/11.0.0' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.data.sqlite.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = $ms }
+        'Microsoft.Data.Sqlite.Core/11.0.0' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.data.sqlite.core.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = $ms }
         'Microsoft.Extensions.Configuration.Abstractions/10.0.10' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.extensions.configuration.abstractions.nuspec'; LicenseFiles = @(); NoticeFiles = @('THIRD-PARTY-NOTICES.TXT'); Copyright = $ms }
         'Microsoft.Extensions.DependencyInjection.Abstractions/10.0.10' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.extensions.dependencyinjection.abstractions.nuspec'; LicenseFiles = @(); NoticeFiles = @('THIRD-PARTY-NOTICES.TXT'); Copyright = $ms }
         'Microsoft.Extensions.Diagnostics.Abstractions/10.0.10' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.extensions.diagnostics.abstractions.nuspec'; LicenseFiles = @(); NoticeFiles = @('THIRD-PARTY-NOTICES.TXT'); Copyright = $ms }
@@ -257,10 +257,11 @@ function Get-PCStewardLicenceMap {
         'Microsoft.WindowsPackageManager.ComInterop/1.29.380' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.windowspackagemanager.cominterop.nuspec'; LicenseFiles = @(); NoticeFiles = @('NOTICE.txt'); Copyright = $ms }
         'Microsoft.WindowsPackageManager.InProcCom/1.29.380' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'microsoft.windowspackagemanager.inproccom.nuspec'; LicenseFiles = @(); NoticeFiles = @('NOTICE.txt'); Copyright = $ms }
         'OpenAI/2.15.0' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'openai.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright (c) 2026 OpenAI (https://openai.com)' }
-        'SQLitePCLRaw.bundle_e_sqlite3/2.1.13' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.bundle_e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2024 SourceGear, LLC' }
-        'SQLitePCLRaw.core/2.1.13' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.core.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2024 SourceGear, LLC' }
-        'SQLitePCLRaw.lib.e_sqlite3/2.1.14' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.lib.e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2024 SourceGear, LLC' }
-        'SQLitePCLRaw.provider.e_sqlite3/2.1.13' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.provider.e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2024 SourceGear, LLC' }
+        'SQLite/3.54.1' = @{ Spdx = $null; DisplayName = 'SQLite is Public Domain'; MetadataFile = 'sqlite.nuspec'; LicenseFiles = @('LICENSE.txt'); NoticeFiles = @(); Copyright = 'Copyright 2014-2026 SourceGear, LLC' }
+        'SQLitePCLRaw.bundle_e_sqlite3/3.0.5' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.bundle_e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2026 SourceGear, LLC' }
+        'SQLitePCLRaw.config.e_sqlite3/3.0.5' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.config.e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2026 SourceGear, LLC' }
+        'SQLitePCLRaw.core/3.0.5' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.core.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2025 SourceGear, LLC' }
+        'SQLitePCLRaw.provider.e_sqlite3/3.0.5' = @{ Spdx = 'Apache-2.0'; DisplayName = 'Apache License 2.0'; MetadataFile = 'sqlitepclraw.provider.e_sqlite3.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = 'Copyright 2014-2025 SourceGear, LLC' }
         'System.ClientModel/1.16.0' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'system.clientmodel.nuspec'; LicenseFiles = @(); NoticeFiles = @(); Copyright = $ms }
         'System.Memory.Data/10.0.10' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'system.memory.data.nuspec'; LicenseFiles = @(); NoticeFiles = @('THIRD-PARTY-NOTICES.TXT'); Copyright = $ms }
         'System.Numerics.Tensors/9.0.0' = @{ Spdx = 'MIT'; DisplayName = 'MIT License'; MetadataFile = 'system.numerics.tensors.nuspec'; LicenseFiles = @(); NoticeFiles = @('THIRD-PARTY-NOTICES.TXT'); Copyright = $ms }

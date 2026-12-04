@@ -204,7 +204,9 @@ Assert-SameSet @($inventoryByKey.Keys | Where-Object { !$shippedRuntimeKeys.Cont
 
 $licencesByKey = @{}
 $allowedSpdx = @('MIT', 'Apache-2.0')
-$allowedFileLicences = @('Microsoft WebView2 LICENSE.txt', 'Microsoft Windows App SDK License Terms')
+# 'SQLite is Public Domain': the SQLite engine (shipped before inside SQLitePCLRaw.lib.e_sqlite3) now comes as its own SQLite
+# package, whose LICENSE.txt is that sentence and https://sqlite.org/copyright.html (owner approved SQLite 3.54.1, 2026-12-04).
+$allowedFileLicences = @('Microsoft WebView2 LICENSE.txt', 'Microsoft Windows App SDK License Terms', 'SQLite is Public Domain')
 foreach ($licence in $licences)
 {
     $packageId = "$($licence.Package)"
