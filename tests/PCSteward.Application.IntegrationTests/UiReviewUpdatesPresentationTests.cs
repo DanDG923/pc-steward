@@ -164,15 +164,19 @@ public sealed class UiReviewUpdatesPresentationTests
     [Description("Owner's PC, 2026-11-25 (ripgrep on 0.1.20): a confirmed Chocolatey match records no release channel, so the row points to the Chocolatey review instead of saying PC Steward can't tell how the app was installed.")]
     public void AConfirmedChocolateyMatchPointsToTheChocolateyReview()
     {
-        Assert.AreEqual(CantUpdateReasons.ReviewChocolateyUpdate, CantUpdateReasons.For(Chocolatey("ripgrep", ["MissingChannelEvidence"])));
-        Assert.IsTrue(CantUpdateReasons.OpensChocolateyReview(Chocolatey("ripgrep", ["MissingChannelEvidence"])));
+        // Council review SC-2b (2026-12-04): while package admission is compiled off, every Chocolatey match says Chocolatey updates are
+        // off in this version, and none opens a review.
+        bool admitted = ChocolateyPackageUpdateAdmission.IsOwnerApproved;
+        Assert.AreEqual(admitted ? CantUpdateReasons.ReviewChocolateyUpdate : CantUpdateReasons.ChocolateyUpdatesOff,
+            CantUpdateReasons.For(Chocolatey("ripgrep", ["MissingChannelEvidence"])));
+        Assert.AreEqual(admitted, CantUpdateReasons.OpensChocolateyReview(Chocolatey("ripgrep", ["MissingChannelEvidence"])));
         // A stale check, a different build or two matches still say so first.
         Assert.AreEqual(CantUpdateReasons.NeedsFreshCheck, CantUpdateReasons.For(Chocolatey("ripgrep", ["MissingChannelEvidence"], needsFreshCheck: true)));
         Assert.AreEqual(CantUpdateReasons.DifferentBuild, CantUpdateReasons.For(Chocolatey("ripgrep", ["MissingChannelEvidence", "ScopeConflict"])));
         Assert.AreEqual(CantUpdateReasons.MoreThanOne, CantUpdateReasons.For(Chocolatey("ripgrep", ["MissingChannelEvidence", "SourceDisagreement"])));
         // A package the Chocolatey review doesn't admit, and the same reasons from WinGet, keep the plain reason.
         Assert.IsFalse(CantUpdateReasons.OpensChocolateyReview(Chocolatey("jq", ["MissingChannelEvidence"])));
-        Assert.AreEqual(CantUpdateReasons.HowInstalledUnknown, CantUpdateReasons.For(Chocolatey("jq", ["MissingChannelEvidence"])));
+        Assert.AreEqual(admitted ? CantUpdateReasons.HowInstalledUnknown : CantUpdateReasons.ChocolateyUpdatesOff, CantUpdateReasons.For(Chocolatey("jq", ["MissingChannelEvidence"])));
         Assert.AreEqual(CantUpdateReasons.HowInstalledUnknown, CantUpdateReasons.For(Detail("rg", "15.2.0", "16.0.0", "ripgrep", reasons: ["MissingChannelEvidence"])));
     }
 

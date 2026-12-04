@@ -69,9 +69,19 @@ public sealed class UiReviewAppDetailsPresentationTests
         AppDetailSummary chocolatey = Build(Row("ripgrep", "ReviewRequired", "15.2.0", scope: "Machine", publisher: "Unknown"),
             new UpdateDetail("key", "15.2.0", "16.0.0", "chocolatey-community", "ripgrep", "High", "Fixture.", "chocolatey-community: live result from today.", "Neutral", null,
                 "Fixture.", ["MissingChannelEvidence"], [], []));
-        Assert.AreEqual(AppDetailSummaryPresenter.ReviewChocolateyHeadline, chocolatey.Headline);
-        Assert.AreEqual("Version 16.0.0 is on offer from Chocolatey. Open the Chocolatey review below: PC Steward checks the package again first, and nothing runs until you approve it.", chocolatey.Sentence);
-        Assert.AreEqual(AppDetailAction.None, chocolatey.Action, "the Chocolatey review card is the action");
+        if (ChocolateyPackageUpdateAdmission.IsOwnerApproved)
+        {
+            Assert.AreEqual(AppDetailSummaryPresenter.ReviewChocolateyHeadline, chocolatey.Headline);
+            Assert.AreEqual("Version 16.0.0 is on offer from Chocolatey. Open the Chocolatey review below: PC Steward checks the package again first, and nothing runs until you approve it.", chocolatey.Sentence);
+            Assert.AreEqual(AppDetailAction.None, chocolatey.Action, "the Chocolatey review card is the action");
+        }
+        else
+        {
+            // Council review SC-2b (2026-12-04): Chocolatey package updates are compiled off.
+            Assert.AreEqual("Can't update yet", chocolatey.Headline);
+            Assert.AreEqual($"Version 16.0.0 is on offer, but PC Steward can't update this app yet. {CantUpdateReasons.ChocolateyUpdatesOff}", chocolatey.Sentence);
+            Assert.AreEqual(AppDetailAction.None, chocolatey.Action, "checking again won't change it");
+        }
 
         AppDetailSummary stale = Build(Row("Notepad++", "ReviewRequired", "8.6"), Detail("8.6", "8.7", "Notepad++.Notepad++", needsFreshCheck: true));
         Assert.AreEqual(AppDetailAction.CheckAgain, stale.Action);

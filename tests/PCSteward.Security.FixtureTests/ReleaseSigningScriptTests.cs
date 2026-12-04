@@ -70,6 +70,23 @@ public sealed class ReleaseSigningScriptTests
             foreach (string refused in new[] { "tampered", "otherKey", "unsigned", "notCodeSigning", "wrongCertificatePin" })
                 Assert.IsFalse(checks.GetProperty(refused).GetProperty("accepted").GetBoolean(), $"{refused}: {checks.GetProperty(refused)}");
             StringAssert.Contains(checks.GetProperty("wrongCertificatePin").GetProperty("value").GetString(), "does not carry the expected pin");
+
+            // Council review SC-3 (2026-12-04): the approved-image check, under Windows PowerShell 5.1 like the release script.
+            JsonElement images = results.GetProperty("images");
+            if (shell == "pwsh")
+            {
+                Assert.AreEqual(JsonValueKind.Null, images.ValueKind);
+            }
+            else
+            {
+                Assert.IsTrue(images.GetProperty("match").GetProperty("accepted").GetBoolean(), $"match: {images.GetProperty("match")}");
+                Assert.IsFalse(images.GetProperty("swapped").GetProperty("accepted").GetBoolean(), "a swapped executable is refused");
+                StringAssert.Contains(images.GetProperty("swapped").GetProperty("value").GetString(), "Signed executable differs from approved original raw hash");
+                Assert.IsFalse(images.GetProperty("swappedMsiWritten").GetBoolean(), "nothing is packaged after a refusal");
+                Assert.IsFalse(images.GetProperty("partial").GetProperty("accepted").GetBoolean());
+                StringAssert.Contains(images.GetProperty("partial").GetProperty("value").GetString(), "ApprovedImages must give exactly one approved image");
+                Assert.IsFalse(images.GetProperty("partialSignedAnything").GetBoolean(), "an incomplete approval signs nothing");
+            }
         }
         finally
         {
