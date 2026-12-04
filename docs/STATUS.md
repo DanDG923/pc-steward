@@ -1,3 +1,9 @@
+**Dependency servicing for 0.1.22: MSTest and SQLite (2026-12-04; packages, pins, licence map; owner decisions the same day).** Requirements: `NFR-MNT-01`, `NFR-MNT-05`, `NFR-REL-01–05` ([record](review/DEPENDENCY_SERVICING_0.1.22.md)). Four read-only subagents assessed Dependabot #171 to #174.
+- **Taken:** MSTest 4.5.3 and Test SDK 18.12.0 (tests only), and Microsoft.Data.Sqlite 11.0.0 with SQLitePCLRaw 3.0.5. The native `SQLite` engine is pinned at 3.54.1 because 11.0.0 alone would ship 3.53.4, older than 0.1.21's 3.54.0.
+- **Release pins and licence map:** updated for the seven SQLite packages. "SQLite is Public Domain" is added to the approved file licences.
+- **Not taken:** WinGet InProcCom 1.30.310 (#173; ComInterop has no matching release and 1.30.310 is a release candidate) and Windows App SDK 2.7 (#174; needs the Windows App Runtime 2.x, which nothing checks or installs). Both were closed, and Dependabot now skips Windows App SDK major versions. Windows App SDK 1.8 is past Microsoft's end of servicing (24 Sep 2026), so the 2.x move needs its own servicing task.
+- **Evidence:** the local `package-licence-map` check passes, and the payload's `e_sqlite3.dll` is 3.54.1.
+
 **Release 0.1.21 (2026-12-04; version number only).** VersionPrefix 0.1.21. Carries the council scan fixes (#175).
 
 **Council scan fixes: Chocolatey package updates off, release signing checks the signed images (2026-12-04; code, scripts and tests; no host action, no release).** Requirements: `FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-034 ([review](review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md), "Fixes made"). Owner: "Implement fixes as recommended".

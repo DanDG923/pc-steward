@@ -27,15 +27,45 @@
     },
     {
       "id": "Microsoft.Data.Sqlite.Core",
-      "version": "10.0.14",
+      "version": "11.0.0",
       "kind": "library",
-      "sha512": "/DjPbRUdkJvNKWR5f+OmjxN3jT3WBlNc/TlwJXVkg0CBpKcoWZRrJZSGsdmMgR0g3nNQQ9e1CQdArX6jrhxifA=="
+      "sha512": "jkOen9NsFmO9CD1fosT99naEKQB97MtAcoGAAwfxB4fOIHsJuC+PC+Vf7g3mwTN9+MJ53DDivdXmo5rGks6sUQ=="
     },
     {
       "id": "Microsoft.Data.Sqlite",
-      "version": "10.0.14",
+      "version": "11.0.0",
       "kind": "library",
-      "sha512": "K37udQU2dojYZuCUT9F8TlZTAxzE0XOkqUfgIM2+2Lj7yJnfoNhpLmxAp6eSL281R6ncc4uhIAvTxSpv1qjgVA=="
+      "sha512": "mL2Ipz/AVpcPj/xqi3NTVcldzRs83KJ8yaunEs5zPQ6A9GwLolOg3js0SlPexkp5YsAFyyiGI4Z7czVzqfZu1g=="
+    },
+    {
+      "id": "SQLite",
+      "version": "3.54.1",
+      "kind": "library",
+      "sha512": "rXvPt6zM1qg3cdynrl/X+Bz7Idgpe4TL/v65t3XfcsQ1ZaktBxhJAJEWEj0C+j5NO75F49PGegoSM0c5xqyRDg=="
+    },
+    {
+      "id": "SQLitePCLRaw.bundle_e_sqlite3",
+      "version": "3.0.5",
+      "kind": "library",
+      "sha512": "EvmAAUwl8MPiDHszFBiTP8hMdjW2VZfOqwnCDqAMBVBDyGa++GFOprw416SE2P8znUOHu+dgvIkvTicCzSOrLw=="
+    },
+    {
+      "id": "SQLitePCLRaw.config.e_sqlite3",
+      "version": "3.0.5",
+      "kind": "library",
+      "sha512": "CiXpXuMj3f64/JINJlUbSv7YVKPZ3agzw1BzMasgQ+DJ8W1iwhAFYDc6/CDlTT9p9Cq91tpude99zA6oYbWvEg=="
+    },
+    {
+      "id": "SQLitePCLRaw.core",
+      "version": "3.0.5",
+      "kind": "library",
+      "sha512": "JCCdZVJ+D4K7ThUbYQGV05y0cyiRzh8OK6CWU3HaOB8eY2zZJWrn3Ft2xgTjbTO3ymOv3gnmqKQKmy/LXwGqAw=="
+    },
+    {
+      "id": "SQLitePCLRaw.provider.e_sqlite3",
+      "version": "3.0.5",
+      "kind": "library",
+      "sha512": "cW7pWhJGlc5bLiyDRQnmaZFYW1rRhDtMxtE1/geN/i0uhnoug5eN7wm4aRgzNwgDJR95JTflkgNFUFSsJPgsyQ=="
     },
     {
       "id": "Microsoft.DotNet.ILCompiler",
@@ -228,30 +258,6 @@
       "version": "10.0.14",
       "kind": "library",
       "sha512": "ZiiQBsOdluailDf6kiMGIqF8fN4nllbQf/B39Mrkc+n2CMb2ZLc3g43GDo4T77aDV6gcmLYCNf2Idxc0AQdZmw=="
-    },
-    {
-      "id": "SQLitePCLRaw.bundle_e_sqlite3",
-      "version": "2.1.13",
-      "kind": "library",
-      "sha512": "sef6qu3HuKduXOg73LOvqqaM18WJ94HVwChWGMlsgFW/4W72tqpMhsPPdVkQCl1YHDrxfuYjfyZpFMZFChBdig=="
-    },
-    {
-      "id": "SQLitePCLRaw.core",
-      "version": "2.1.13",
-      "kind": "library",
-      "sha512": "DNjhn7CS7WDnBnrcIR+6iKLWZgIjMxj/1XnPM13IudFGk1Ijq41Am9fBTiayKu/zfIBSStbuuvyAerZ8jUPxdQ=="
-    },
-    {
-      "id": "SQLitePCLRaw.lib.e_sqlite3",
-      "version": "2.1.14",
-      "kind": "library",
-      "sha512": "6oIc2tLdN5JFjHgm6Csa/NbKMfy2U0yww0VN5lO7u5K0dPC8Eo5MwPjZKpF4QHLrhAFpy67CBx1LuXArlQgDJw=="
-    },
-    {
-      "id": "SQLitePCLRaw.provider.e_sqlite3",
-      "version": "2.1.13",
-      "kind": "library",
-      "sha512": "w9dMB40gReMLzOxfCDuvjUhUTuSI9443Q2Hxrp8SW/vIGh6qP8TjkOTZ9p59mH50NpzQM7F3hhp8MAB2py9Now=="
     },
     {
       "id": "System.ClientModel",
