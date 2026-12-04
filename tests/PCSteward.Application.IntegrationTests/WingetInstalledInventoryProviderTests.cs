@@ -79,13 +79,34 @@ public sealed class WingetInstalledInventoryProviderTests
         Assert.HasCount(0, result.Warnings);
     }
     [TestMethod]
+    public void TheNoLinkedPackageLineWithOnlyWingetNoticesMeansNoUpdates()
+    {
+        // Real WinGet 1.29.380 `upgrade --source winget --disable-interactivity` output, byte for byte (owner's PC on 0.1.21,
+        // 2026-12-04), when nothing has an update from the WinGet source and one app's version cannot be determined; exit 0.
+        // It was read as unrecognised output, so the WinGet source fell back to the 25 Nov results on every check.
+        const string Observed = "No installed package found matching input criteria.\r\n1 package(s) have version numbers that cannot be determined. Use --include-unknown to see all results.\r\n";
+        WingetAvailableUpdateResult result = WingetUpdateSourceConnector.Classify(new WingetProcessResult(0, Observed, "", false), "v1.29.380", "winget");
+        WingetAvailableUpdateResult pinned = WingetUpdateSourceConnector.ParseAvailableTable("No installed package found matching input criteria.\n2 package(s) have pins that prevent upgrade. Use 'winget pin' to see them.\n", "v1", "winget");
+
+        Assert.HasCount(0, result.Records);
+        Assert.HasCount(0, result.Warnings);
+        Assert.HasCount(0, pinned.Records);
+        Assert.HasCount(0, pinned.Warnings);
+    }
+    [TestMethod]
     public void TheNoLinkedPackageLineIsNotAcceptedWithOtherOutputOrAFailingExit()
     {
         WingetAvailableUpdateResult extra = WingetUpdateSourceConnector.ParseAvailableTable("Something else\nNo installed package found matching input criteria.", "v1", "msstore");
         WingetAvailableUpdateResult failed = WingetUpdateSourceConnector.Classify(new WingetProcessResult(-1978335212, "No installed package found matching input criteria.", "", false), "v1", "msstore");
+        // Anything after the line other than WinGet's exact notices is still refused: another line, or the explicit-targeting
+        // line (which introduces a table of its own).
+        WingetAvailableUpdateResult trailing = WingetUpdateSourceConnector.ParseAvailableTable("No installed package found matching input criteria.\nSomething else\n", "v1", "winget");
+        WingetAvailableUpdateResult targeting = WingetUpdateSourceConnector.ParseAvailableTable("No installed package found matching input criteria.\nThe following packages have an upgrade available, but require explicit targeting for upgrade:\n", "v1", "winget");
 
         CollectionAssert.Contains(extra.Warnings.ToArray(), "winget:unrecognized-output");
         CollectionAssert.Contains(failed.Warnings.ToArray(), "winget:exit--1978335212");
+        CollectionAssert.Contains(trailing.Warnings.ToArray(), "winget:unrecognized-output");
+        CollectionAssert.Contains(targeting.Warnings.ToArray(), "winget:unrecognized-output");
     }
     [TestMethod]
     public void SourceQualifiedQueryAcceptsRowsWhenWingetOmitsTheSourceColumn()
