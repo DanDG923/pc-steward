@@ -141,7 +141,21 @@ public sealed class ReleaseKeyScriptBoundaryTests
         StringAssert.Contains(signingFunctions, "[void]$chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))");
         StringAssert.Contains(signingFunctions, "if ($chain.ChainElements.Count -ne 1 -or $problems.Count -ne 0)");
         // Both executables and the MSI go through the one signing step, which checks each signature it makes.
-        StringAssert.Contains(signingFunctions, "foreach ($leaf in @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')) { Set-PCStewardSignature (Join-Path $PayloadRoot $leaf) }");
+        StringAssert.Contains(signingFunctions, "$leaves = @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')");
+        // Council review SC-3: each executable is checked against its approved image straight after its signature, before the
+        // release manifest and the MSI are made, and again after the MSI is built.
+        string signLoop = "foreach ($leaf in $leaves) { Set-PCStewardSignature (Join-Path $PayloadRoot $leaf); Assert-PCStewardApprovedImage $leaf }";
+        StringAssert.Contains(signingFunctions, signLoop);
+        StringAssert.Contains(signingFunctions, "[PCSteward.Deployment.PayloadIntegrity]::AssertSignedImage((Join-Path $PayloadRoot $Leaf), $ApprovedImages[$Leaf])");
+        int manifestStep = signingFunctions.IndexOf("New-PCStewardReleaseManifest.ps1", StringComparison.Ordinal);
+        int msiStep = signingFunctions.IndexOf("New-PCStewardMsi.ps1", StringComparison.Ordinal);
+        Assert.IsLessThan(manifestStep, signingFunctions.IndexOf(signLoop, StringComparison.Ordinal));
+        Assert.IsGreaterThan(msiStep, signingFunctions.IndexOf("foreach ($leaf in $leaves) { Assert-PCStewardApprovedImage $leaf }", StringComparison.Ordinal));
+        // The release script always passes the approved images, read from the authenticated candidate manifest before signing.
+        StringAssert.Contains(release, "-ApprovedImages $approvedImages");
+        StringAssert.Contains(release, "Read-OwnerOnlyCandidateManifest -Path (Join-Path $candidate 'candidate-manifest.json') -ExpectedSha256 ([string]$record.manifestSha256)");
+        StringAssert.Contains(release, "if ($identity.bytes -ne $entry[0].bytes -or $identity.sha256 -cne $entry[0].sha256)");
+        Assert.IsLessThan(signing, release.IndexOf("$approvedImages[$leaf] = $identity", StringComparison.Ordinal));
         StringAssert.Contains(signingFunctions, "    Set-PCStewardSignature $MsiPath\n");
         StringAssert.Contains(signingFunctions, "        $null = Test-PCStewardPinnedSignature -Path $Target -Pins @($Pin)\n    }");
     }

@@ -685,6 +685,11 @@ public static class CantUpdateReasons
     /// this app was installed". Wording only: the update still runs only through that review.
     /// </summary>
     public const string ReviewChocolateyUpdate = "Open it to review the Chocolatey update.";
+    /// <summary>
+    /// Council review SC-2b (2026-12-04): while Chocolatey package updates are compiled off, a Chocolatey match says that, instead of
+    /// "can't tell how this app was installed". Wording only.
+    /// </summary>
+    public const string ChocolateyUpdatesOff = "PC Steward doesn't run Chocolatey updates in this version. Update it with Chocolatey.";
 
     private static readonly (string Reason, string[] Recorded)[] Order =
     [
@@ -715,6 +720,8 @@ public static class CantUpdateReasons
         if (detail.ReviewReasons.Contains(nameof(MappingReviewReason.InstallerNotSupported), StringComparer.Ordinal)) return InstallerNotSupported;
         if (detail.RequiresFreshSourceEvidence || detail.ReviewReasons.Contains(nameof(MappingReviewReason.MissingSourceEvidence), StringComparer.Ordinal)) return NeedsFreshCheck;
         if (OpensChocolateyReview(detail) && !detail.ReviewReasons.Any(item => Order[..^1].Any(entry => entry.Recorded.Contains(item, StringComparer.Ordinal)))) return ReviewChocolateyUpdate;
+        if (!ChocolateyPackageUpdateAdmission.IsOwnerApproved && ChocolateyReviewedRouteReviewViewModel.AppliesTo(detail.SourceId) &&
+            !detail.ReviewReasons.Any(item => Order[..^1].Any(entry => entry.Recorded.Contains(item, StringComparer.Ordinal)))) return ChocolateyUpdatesOff;
         foreach ((string reason, string[] recorded) in Order)
             if (detail.ReviewReasons.Any(item => recorded.Contains(item, StringComparer.Ordinal))) return reason;
         return NotSureItMatches;

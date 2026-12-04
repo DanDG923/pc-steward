@@ -117,6 +117,19 @@ if ($committedPins[0] -cne $pins[0] -or $committedPins[1] -cne $pins[1]) { throw
 $execution = [IO.File]::ReadAllBytes((Join-Path $candidate 'payload\PCSteward.Execution.dll'))
 $executionText = [Text.Encoding]::Unicode.GetString($execution, 0, $execution.Length - ($execution.Length % 2)) + [Text.Encoding]::Unicode.GetString($execution, 1, ($execution.Length - 1) - (($execution.Length - 1) % 2))
 foreach ($pin in $pins) { if (!$executionText.Contains($pin)) { throw "Pin $pin is not compiled into the payload." } }
+# Council review SC-3 (D2, 2026-12-04): the unsigned image of each executable to be signed, read here and bound to the
+# authenticated candidate manifest (its SHA-256 comes from the GitHub-checked payload record). Signing must keep exactly these
+# images, so a file swapped in the work folder is refused before the manifest, the MSI or any upload.
+. (Join-Path $PSScriptRoot 'OwnerOnlyPayloadIntegrity.ps1')
+$candidateFiles = (Read-OwnerOnlyCandidateManifest -Path (Join-Path $candidate 'candidate-manifest.json') -ExpectedSha256 ([string]$record.manifestSha256) -PayloadRoot (Join-Path $candidate 'payload')).Files
+$approvedImages = @{}
+foreach ($leaf in @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')) {
+    $entry = @($candidateFiles | Where-Object { $_.path -ceq $leaf })
+    if ($entry.Count -ne 1) { throw "The candidate manifest has no single $leaf." }
+    $identity = [PCSteward.Deployment.PayloadIntegrity]::GetUnsignedImage((Join-Path $candidate "payload\$leaf"))
+    if ($identity.bytes -ne $entry[0].bytes -or $identity.sha256 -cne $entry[0].sha256) { throw "$leaf is not the image the candidate manifest names." }
+    $approvedImages[$leaf] = $identity
+}
 
 # The signing key: the YubiKey certificate in the personal store, or the backup PFX.
 $ownedPfx = $null
@@ -140,7 +153,16 @@ try {
     Copy-Item -LiteralPath (Join-Path $candidate 'payload') -Destination $payload -Recurse
     $msiVersion = ([string]$record.productVersion -split '-', 2)[0]
     if ($BackupPfx) { Write-Output 'Signing with the backup key.' } else { Write-Output 'Signing three files with the YubiKey: enter your PIN and touch the YubiKey each time it blinks.' }
-    $result = Invoke-PCStewardReleaseSigning -PayloadRoot $payload -Certificate $certificate -Pin $pin -ProductVersion ([string]$record.productVersion) -MsiPath (Join-Path $output "PCSteward-$msiVersion.msi") -TimestampServer $timestampServer
+    $msiPath = Join-Path $output "PCSteward-$msiVersion.msi"
+    try {
+        $result = Invoke-PCStewardReleaseSigning -PayloadRoot $payload -Certificate $certificate -Pin $pin -ProductVersion ([string]$record.productVersion) -MsiPath $msiPath -TimestampServer $timestampServer -ApprovedImages $approvedImages
+    }
+    catch {
+        # Nothing signed in a failed run is kept (SC-3).
+        Remove-Item -LiteralPath $payload -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
 finally {
     if ($ownedPfx) { $ownedPfx.Dispose() }

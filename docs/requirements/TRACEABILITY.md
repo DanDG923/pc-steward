@@ -1,3 +1,14 @@
+# Council scan fixes (2026-12-04)
+
+`FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-034; [review](../review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md).
+
+- D1 / SC-2b (`FR-UPD-15`, `TM-03/04/13`): `ChocolateyPackageUpdateAdmission.OwnerApproved = false`; `UiReviewUpdatesPresentationTests.AConfirmedChocolateyMatchPointsToTheChocolateyReview`, `UiReviewAppDetailsPresentationTests.AMatchIsAQuestionAndABlockedUpdateIsAReason` (both hold for either value); `ChocolateyPackageUpdateBoundaryTests` (single compiled definition).
+- D2 / SC-3 (ADR-034 §5, `TM-04/13`): `ReleaseSigningScriptTests.ThePinAndSignatureCheckHoldTheirContracts` (matching image passes, changed image refused with no MSI, partial approval signs nothing); `ReleaseKeyScriptBoundaryTests` (check order, release script passes `-ApprovedImages`).
+
+# Council review of the external security scan (2026-12-04)
+
+`FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-032, ADR-034; [review](../review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md). Review only: no code or test changed. SC-1 Low, SC-2a Low, SC-2b Medium (new), SC-3 Low; owner decisions D1 and D2 open.
+
 # Panel review fixes (2026-11-26)
 
 `FR-UI-05`, `FR-UPD-14`, `FR-SCH-04`, `UJ-09`, `FR-INV-01`, `FR-SCH-03`, `FR-HIS-01`, ADR-032 §4 and §7–8; [review](../review/FOUR_MODEL_PROJECT_REVIEW_2026-11-26.md).

@@ -63,7 +63,49 @@ try {
         wrongCertificatePin = Get-Outcome { Invoke-PCStewardReleaseSigning -PayloadRoot $WorkRoot -Certificate $primary -Pin $pins['rsa2048'].pin -ProductVersion '0.1.0' -MsiPath (Join-Path $WorkRoot 'never.msi') }
     }
     $badDer = Get-Outcome { Get-PCStewardKeyPin -CertificateDer ([byte[]](0x30, 0x03, 0x02, 0x01, 0x01)) }
-    $results = [ordered]@{ edition = $PSVersionTable.PSEdition; pins = $pins; checks = $checks; badDer = $badDer; notCodeSigningSigned = [bool]($serverSigned -and $serverSigned.SignerCertificate) }
+
+    # Council review SC-3: the release script's approved-image check (Windows PowerShell 5.1 only, like the release script and
+    # the integrity helper). A copied catalog-signed system program stands in for an unsigned apphost: it has no embedded
+    # signature, so Windows can sign it.
+    $images = $null
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        . (Join-Path $RepositoryRoot 'scripts\OwnerOnlyPayloadIntegrity.ps1')
+        $system = [Environment]::SystemDirectory
+        function New-ImagePayload([string]$Name, [bool]$SwapDesktop) {
+            $root = Join-Path $WorkRoot $Name
+            New-Item -ItemType Directory -Path $root | Out-Null
+            foreach ($leaf in @('PCSteward.ElevatedHelper.exe', 'PCSteward.Desktop.exe')) { Copy-Item -LiteralPath (Join-Path $system 'whoami.exe') -Destination (Join-Path $root $leaf) }
+            if ($SwapDesktop) {
+                # One byte of section data changed: still a well-formed program Windows signs, but not the approved image.
+                $path = Join-Path $root 'PCSteward.Desktop.exe'
+                $bytes = [IO.File]::ReadAllBytes($path); $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1; [IO.File]::WriteAllBytes($path, $bytes)
+            }
+            $root
+        }
+        $approved = @{
+            'PCSteward.Desktop.exe' = [PCSteward.Deployment.PayloadIntegrity]::GetUnsignedImage((Join-Path $system 'whoami.exe'))
+            'PCSteward.ElevatedHelper.exe' = [PCSteward.Deployment.PayloadIntegrity]::GetUnsignedImage((Join-Path $system 'whoami.exe'))
+        }
+        # The same primitive the signing function calls, on a signed copy of the approved image.
+        $matching = New-ImagePayload 'images-match' $false
+        $null = Set-AuthenticodeSignature -FilePath (Join-Path $matching 'PCSteward.Desktop.exe') -Certificate $primary -HashAlgorithm SHA256
+        $matchOutcome = Get-Outcome { [PCSteward.Deployment.PayloadIntegrity]::AssertSignedImage((Join-Path $matching 'PCSteward.Desktop.exe'), $approved['PCSteward.Desktop.exe']); 'match' }
+        # A changed program in place of the approved Desktop image is refused straight after its signature: no MSI.
+        $swapped = New-ImagePayload 'images-swapped' $true
+        $swapMsi = Join-Path $WorkRoot 'swapped.msi'
+        $swapOutcome = Get-Outcome { Invoke-PCStewardReleaseSigning -PayloadRoot $swapped -Certificate $primary -Pin $primaryPin -ProductVersion '0.1.0' -MsiPath $swapMsi -ApprovedImages $approved }
+        # An approval that does not name both executables is refused before anything is signed.
+        $partial = New-ImagePayload 'images-partial' $false
+        $partialOutcome = Get-Outcome { Invoke-PCStewardReleaseSigning -PayloadRoot $partial -Certificate $primary -Pin $primaryPin -ProductVersion '0.1.0' -MsiPath (Join-Path $WorkRoot 'partial.msi') -ApprovedImages @{ 'PCSteward.Desktop.exe' = $approved['PCSteward.Desktop.exe'] } }
+        $images = [ordered]@{
+            match = $matchOutcome
+            swapped = $swapOutcome
+            swappedMsiWritten = (Test-Path -LiteralPath $swapMsi)
+            partial = $partialOutcome
+            partialSignedAnything = @(foreach ($leaf in @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')) { [string](Get-AuthenticodeSignature -LiteralPath (Join-Path $partial $leaf)).SignatureType }) -contains 'Authenticode'
+        }
+    }
+    $results = [ordered]@{ edition = $PSVersionTable.PSEdition; pins = $pins; checks = $checks; badDer = $badDer; notCodeSigningSigned = [bool]($serverSigned -and $serverSigned.SignerCertificate); images = $images }
     [IO.File]::WriteAllText((Join-Path $WorkRoot 'results.json'), ($results | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     Write-Output 'PASS: release signing fixtures ran'
 }

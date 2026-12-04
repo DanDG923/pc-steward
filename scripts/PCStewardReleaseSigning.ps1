@@ -71,6 +71,9 @@ function Test-PCStewardPinnedSignature {
 # YubiKey key, the backup key, or the CI job's throwaway key), writes the release manifest, builds the MSI with the pinned
 # WiX SDK, signs the MSI, and checks all three signatures carry $Pin. A timestamp is added only when $TimestampServer is
 # given and reachable; signing does not depend on it. Returns the MSI path and hashes.
+# $ApprovedImages (council review SC-3, 2026-12-04): leaf name -> PCSteward.Deployment.ImageIdentity of the authenticated
+# unsigned image, for exactly the two executables. When given (the release script always gives it), each executable must
+# still be that image straight after its signature, and again after the MSI is built; otherwise nothing more is built.
 function Invoke-PCStewardReleaseSigning {
     param(
         [Parameter(Mandatory)][string]$PayloadRoot,
@@ -78,10 +81,23 @@ function Invoke-PCStewardReleaseSigning {
         [Parameter(Mandatory)][string]$Pin,
         [Parameter(Mandatory)][string]$ProductVersion,
         [Parameter(Mandatory)][string]$MsiPath,
-        [string]$TimestampServer
+        [string]$TimestampServer,
+        [hashtable]$ApprovedImages
     )
     $scripts = $PSScriptRoot
     if ((Get-PCStewardKeyPin -CertificateDer $Certificate.RawData) -cne $Pin) { throw 'The signing certificate does not carry the expected pin.' }
+    $leaves = @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')
+    $checkImages = $PSBoundParameters.ContainsKey('ApprovedImages')
+    if ($checkImages) {
+        if ($null -eq $ApprovedImages -or $ApprovedImages.Count -ne $leaves.Count -or @($leaves | Where-Object { $ApprovedImages[$_] -isnot [PCSteward.Deployment.ImageIdentity] }).Count -ne 0) {
+            throw 'ApprovedImages must give exactly one approved image for each signed executable.'
+        }
+    }
+    function Assert-PCStewardApprovedImage([string]$Leaf) {
+        if ($checkImages) {
+            [PCSteward.Deployment.PayloadIntegrity]::AssertSignedImage((Join-Path $PayloadRoot $Leaf), $ApprovedImages[$Leaf])
+        }
+    }
     $msiVersion = ($ProductVersion -split '-', 2)[0]
     function Set-PCStewardSignature([string]$Target) {
         $arguments = @{ FilePath = $Target; Certificate = $Certificate; HashAlgorithm = 'SHA256' }
@@ -96,9 +112,10 @@ function Invoke-PCStewardReleaseSigning {
         }
         $null = Test-PCStewardPinnedSignature -Path $Target -Pins @($Pin)
     }
-    foreach ($leaf in @('PCSteward.Desktop.exe', 'PCSteward.ElevatedHelper.exe')) { Set-PCStewardSignature (Join-Path $PayloadRoot $leaf) }
+    foreach ($leaf in $leaves) { Set-PCStewardSignature (Join-Path $PayloadRoot $leaf); Assert-PCStewardApprovedImage $leaf }
     $manifest = & (Join-Path $scripts 'New-PCStewardReleaseManifest.ps1') -PayloadRoot $PayloadRoot -ProductVersion $ProductVersion | ConvertFrom-Json
     $msi = & (Join-Path $scripts 'New-PCStewardMsi.ps1') -PayloadRoot $PayloadRoot -MsiVersion $msiVersion -OutputPath $MsiPath | Select-Object -Last 1 | ConvertFrom-Json
+    foreach ($leaf in $leaves) { Assert-PCStewardApprovedImage $leaf }
     Set-PCStewardSignature $MsiPath
     $sha = [Security.Cryptography.SHA256]::Create(); $stream = [IO.File]::OpenRead($MsiPath)
     try { $signedHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose(); $sha.Dispose() }

@@ -18,11 +18,17 @@ namespace PCSteward.Application;
 /// on the condition that a full security review of the enabled build is done and its findings fixed before anything runs for real
 /// (addendum §6).
 /// </para>
+/// <para>
+/// Disabled 2026-12-04 (owner decision D1, <c>docs/review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md</c> SC-2b): the elevated
+/// <c>choco upgrade</c> downloads the package through the requester's per-user WinINET proxy and trusts <c>CurrentUser\Root</c>, so a
+/// same-user program with a root it controls could serve a forged package whose script runs as administrator. Re-enable only in a
+/// reviewed commit once the helper downloads the exact package itself (no proxy, machine roots) and installs that held file.
+/// </para>
 /// </summary>
 public static class ChocolateyPackageUpdateAdmission
 {
     /// <summary>C1. Compiled only; changed only by a reviewed commit.</summary>
-    public const bool OwnerApproved = true;
+    public const bool OwnerApproved = false;
 
     /// <summary>
     /// The value every consumer reads. A property (not the constant) so code that branches on it stays reachable whichever value
