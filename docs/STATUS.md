@@ -1,3 +1,5 @@
+**Release 0.1.21 (2026-12-04; version number only).** VersionPrefix 0.1.21. Carries the council scan fixes (#175).
+
 **Council scan fixes: Chocolatey package updates off, release signing checks the signed images (2026-12-04; code, scripts and tests; no host action, no release).** Requirements: `FR-UPD-15`, `TM-03/04/13`, ADR-025, ADR-034 ([review](review/COUNCIL_SECURITY_SCAN_REVIEW_2026-12-04.md), "Fixes made"). Owner: "Implement fixes as recommended".
 - **D1 (SC-2b):** `ChocolateyPackageUpdateAdmission.OwnerApproved = false`. No Chocolatey package update is offered; a Chocolatey match says "PC Steward doesn't run Chocolatey updates in this version. Update it with Chocolatey." Re-enable only after the helper downloads the exact package itself (no proxy, machine roots). The client self-update admission is unchanged.
 - **D2 (SC-3):** the release script binds both executables' unsigned images to the authenticated candidate manifest and `Invoke-PCStewardReleaseSigning` checks each with `AssertSignedImage` straight after its signature and after the MSI is built; a failed run deletes the signed payload and MSI. Limit: does not stop in-process injection.
