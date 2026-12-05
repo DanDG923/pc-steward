@@ -1,3 +1,7 @@
+# CE+ synthetic source reconciliation (2026-12-05)
+
+- `CE-POC-04–06`: [prototype evidence contract](../../spikes/ce-plus-patch-evidence/README.md). The original report test and `Test-SourceReconciliation.ps1` exercise scanner export filtering, partial or absent evidence, exact identity and variant, reopened detections, and explicit supersedence in an offline fixture. No product requirement or certification statement changes.
+
 # CE+ patch evidence prototype (2026-12-05)
 
 - `CE-POC-01–03` are spike-only requirements; see [evidence contract](../../spikes/ce-plus-patch-evidence/README.md).

@@ -20,3 +20,24 @@ Expected summary: **10 scoped, 8 verified, 1 unknown, 1 open**. Device 09 lacks 
 - **CE-POC-03:** The prototype computes a deadline 14 days after the fixed release timestamp. Current verification is separate from timeliness: a verified result observed after the deadline does not prove a late installation or an on-time one. The prototype shows affirmative on-time evidence only when qualification is observed by the deadline, and flags exposure actually observed at or after the deadline from either complete source, even when that observation is too old to establish current status. It does not preserve historical scans or handle supersedence, unsupported products, or vendor severity real-world mapping.
 
 The fixture uses invented IDs, versions and observations in a deliberately small JSON schema, not a scanner-native export. No claims are made about evidence authenticity, complete estate discovery, another CE+ control, or actual audit results. A later real-data pilot would need authoritative scope/identity, trusted source mapping, advisory and supersedence rules, independent scan coverage, review by the control owner, and approved handling of the evidence. See the [NCSC security update requirements](https://www.ncsc.gov.uk/files/cyber-essentials-requirements-for-it-infrastructure-v3-3.pdf#page=18) and [IASME assessment changes](https://iasme.co.uk/articles/important-update-changes-to-cyber-essentials-for-april-2026).
+
+## Reconcile separate synthetic sources
+
+The second fixture tests an explicit crosswalk for a roster, **separate** inventory and detection streams, and a small vendor catalogue. It is a fabricated normalized contract, not a parser for real Intune or Qualys exports and not a statement that they supply these fields.
+
+```powershell
+$spike = './spikes/ce-plus-patch-evidence'
+$joined = & "$spike/ConvertTo-PatchEvidenceFixture.ps1" -SourcePath "$spike/ten-device-sources.json" |
+    ConvertFrom-Json -DateKind String
+$joined.sourceSha256 # Source bytes, not proof of provenance or authenticity
+$joined.diagnostics
+$joined.currentFix
+& "$spike/Get-PatchEvidence.ps1" -FixtureJson (ConvertTo-Json -InputObject $joined.fixture -Compress -Depth 12)
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-SourceReconciliation.ps1
+```
+
+- **CE-POC-04:** Join only through the roster's explicit scanner and inventory IDs and exact installation, architecture and channel. No hostname/IP or version guess. Preserve offline and unmatched scope. Refuse the report when an in-scope source observation reveals an exact target installation missing from a known device’s roster, rather than dropping the row and clearing that device. A missing record, partial export or Fixed-excluding batch never becomes a negative scanner observation. An exact positive result from a complete individual check still blocks closure in a partial export. An unreliable individual check is flagged for review and cannot clear the installation. `observedAt` is the actual time the scoped check ran, not the export or processing time.
+- **CE-POC-05:** The first applicable fix controls the deadline and minimum fixed version. The current action is separate, needs an explicit supersedence link, and must be available as of the report. Missing precision or invalid links are refused, not inferred. This fixture uses trusted *synthetic* catalogue assertions, not live vendor attestation.
+- **CE-POC-06:** Feed normalized data to the existing evidence evaluator without a temporary intermediate file. Check the original and normalization fixtures independently in the spike workflow, without touching the app CI configuration or publishing artefacts.
+
+[Qualys documents](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm) that Host Detection List omits Fixed by default. [Intune documents](https://learn.microsoft.com/en-us/intune/app-management/deployment/enhanced-app-inventory) its collection policy and inventory sources. Treat the real product's timestamps, coverage and support for exact installation identity as a future validation problem. A native host-level Fixed row alone would not justify clearing an individual user or machine copy.

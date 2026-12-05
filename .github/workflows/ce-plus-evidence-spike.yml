@@ -1,0 +1,30 @@
+name: CE+ evidence spike
+
+on:
+  pull_request:
+    paths:
+      - 'spikes/ce-plus-patch-evidence/**'
+      - '.github/workflows/ce-plus-evidence-spike.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-evidence:
+    name: Synthetic evidence (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as app CI
+        with:
+          persist-credentials: false
+      - name: Run report and source-reconciliation tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./spikes/ce-plus-patch-evidence/Test-PatchEvidence.ps1
+          & ./spikes/ce-plus-patch-evidence/Test-SourceReconciliation.ps1

@@ -1,6 +1,9 @@
 #Requires -Version 7.5
-[CmdletBinding()]
-param([Parameter(Mandatory)][string] $FixturePath)
+[CmdletBinding(DefaultParameterSetName = 'File')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'File')][string] $FixturePath,
+    [Parameter(Mandatory, ParameterSetName = 'Json')][string] $FixtureJson
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -45,39 +48,44 @@ function Assert-UniqueJsonProperties([System.Text.Json.JsonElement] $Node) {
     }
 }
 
-# Read a bounded, local file only. Do not resolve PowerShell providers, wildcard paths,
-# UNC paths, device paths, or a symlink/junction that could redirect the read.
-$fullPath = [IO.Path]::GetFullPath($FixturePath)
-if ($fullPath.StartsWith('\\') -or $fullPath.StartsWith('//') -or
-    [IO.Path]::GetExtension($fullPath) -cne '.json') {
-    throw 'Use a local .json fixture file.'
-}
-$entry = [IO.FileInfo]::new($fullPath)
-$entryToCheck = $entry
-while ($null -ne $entryToCheck) {
-    if (($entryToCheck.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw 'Fixture file and parents must not be links or reparse points.'
+$maximum = 256KB
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+if ($PSCmdlet.ParameterSetName -eq 'Json') {
+    if ($utf8.GetByteCount($FixtureJson) -gt $maximum) { throw 'Fixture exceeds the 256 KiB limit.' }
+    $bytes = $utf8.GetBytes($FixtureJson)
+    $count = $bytes.Length
+} else {
+    # Read a bounded, local file only. Do not resolve PowerShell providers, wildcard paths,
+    # UNC paths, device paths, or a symlink/junction that could redirect the read.
+    $fullPath = [IO.Path]::GetFullPath($FixturePath)
+    if ($fullPath.StartsWith('\\') -or $fullPath.StartsWith('//') -or
+        [IO.Path]::GetExtension($fullPath) -cne '.json') {
+        throw 'Use a local .json fixture file.'
     }
-    $entryToCheck = if ($entryToCheck -is [IO.FileInfo]) { $entryToCheck.Directory } else { $entryToCheck.Parent }
-}
-$stream = [IO.File]::OpenRead($fullPath)
-try {
-    $maximum = 256KB
-    $bytes = [byte[]]::new($maximum + 1)
-    $count = $stream.ReadAtLeast($bytes, $bytes.Length, $false)
-    if ($count -gt $maximum) { throw 'Fixture exceeds the 256 KiB limit.' }
-    $hash = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+    $entry = [IO.FileInfo]::new($fullPath)
+    $entryToCheck = $entry
+    while ($null -ne $entryToCheck) {
+        if (($entryToCheck.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Fixture file and parents must not be links or reparse points.'
+        }
+        $entryToCheck = if ($entryToCheck -is [IO.FileInfo]) { $entryToCheck.Directory } else { $entryToCheck.Parent }
+    }
+    $stream = [IO.File]::OpenRead($fullPath)
     try {
-        $hash.AppendData($bytes, 0, $count)
-        $inputHash = [Convert]::ToHexString($hash.GetHashAndReset()).ToLowerInvariant()
-    } finally { $hash.Dispose() }
-    $json = [Text.UTF8Encoding]::new($false, $true).GetString($bytes, 0, $count)
-    $document = [System.Text.Json.JsonDocument]::Parse($json)
-    try { Assert-UniqueJsonProperties $document.RootElement } finally { $document.Dispose() }
-    $inputData = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -Depth 16 -NoEnumerate
-} finally {
-    $stream.Dispose()
+        $bytes = [byte[]]::new($maximum + 1)
+        $count = $stream.ReadAtLeast($bytes, $bytes.Length, $false)
+        if ($count -gt $maximum) { throw 'Fixture exceeds the 256 KiB limit.' }
+    } finally { $stream.Dispose() }
 }
+$hash = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+try {
+    $hash.AppendData($bytes, 0, $count)
+    $inputHash = [Convert]::ToHexString($hash.GetHashAndReset()).ToLowerInvariant()
+} finally { $hash.Dispose() }
+$json = $utf8.GetString($bytes, 0, $count)
+$document = [System.Text.Json.JsonDocument]::Parse($json)
+try { Assert-UniqueJsonProperties $document.RootElement } finally { $document.Dispose() }
+$inputData = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -Depth 16 -NoEnumerate
 
 Assert-Shape $inputData @('schema', 'asOf', 'advisory', 'devices')
 if ($inputData.schema -isnot [string] -or $inputData.schema -cne 'pcst-synthetic-patch-evidence-v1') {
