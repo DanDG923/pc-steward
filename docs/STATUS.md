@@ -1,3 +1,5 @@
+**CE+ synthetic source reconciliation (2026-12-05; spike only).** Requirements: `CE-POC-04–06`. The [offline prototype](../spikes/ce-plus-patch-evidence/README.md) now reconciles separate fake roster, inventory, scanner and vendor fix records. A missing detection is not a clearance and the first applicable fix is kept distinct from the current update. No production or host changes.
+
 **CE+ patch evidence prototype (2026-12-05; spike only, no production feature).** Requirements: `CE-POC-01–03`. See [the synthetic spike](../spikes/ce-plus-patch-evidence/README.md). The offline report tracks roster coverage, distinguishes machine from per-user copies, and separates verified closure from patch timeliness. No scanning, work data, elevation, installer changes, or release integration.
 
 **Release script checkout cleanup (2026-12-04; script, tests and docs; no host action, no release).** Requirements: `TM-19`, ADR-032 revision 2 §12. Owner, after 0.1.22 was published: "All done, outside of the clean up bit failed again", then "Yes please" to fixing it.
