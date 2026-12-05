@@ -1,3 +1,8 @@
+# CE+ patch evidence prototype (2026-12-05)
+
+- `CE-POC-01–03` are spike-only requirements; see [evidence contract](../../spikes/ce-plus-patch-evidence/README.md).
+- `Test-PatchEvidence.ps1` exercises the actual report entry point with ten synthetic devices (eight verified, one offline, one still exposed), independent verification and timing cases, and malformed or ambiguous evidence refusals. No product requirements, installer behaviour, or assessment scope are changed.
+
 # One-command release script (2026-12-04)
 
 `FR-UPD-04`, `FR-UPD-15`, `TM-19`, ADR-032 revision 2 §12; [usage](../release/RELEASING.md).

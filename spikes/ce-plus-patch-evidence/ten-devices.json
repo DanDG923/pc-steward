@@ -1,0 +1,208 @@
+{
+  "schema": "pcst-synthetic-patch-evidence-v1",
+  "asOf": "2026-11-22T12:00:00Z",
+  "advisory": {
+    "id": "DEMO-001",
+    "product": "Demo Browser",
+    "channel": "stable",
+    "releasedAt": "2026-11-01T10:00:00Z",
+    "fixedVersion": "2.0.0.0"
+  },
+  "devices": [
+    {
+      "id": "demo-device-01",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-02",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-03",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-04",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-05",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-06",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-07",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-08",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "demo-device-09",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": null,
+          "scanner": null
+        }
+      ]
+    },
+    {
+      "id": "demo-device-10",
+      "instances": [
+        {
+          "id": "machine",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "2.0.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "notDetected"
+          }
+        },
+        {
+          "id": "user-demo-01",
+          "inventory": {
+            "observedAt": "2026-11-21T08:00:00Z",
+            "coverage": "complete",
+            "version": "1.9.0.0"
+          },
+          "scanner": {
+            "observedAt": "2026-11-21T08:05:00Z",
+            "checkId": "DEMO-001",
+            "coverage": "complete",
+            "outcome": "affected"
+          }
+        }
+      ]
+    }
+  ]
+}
