@@ -55,3 +55,7 @@ The test constructs fictitious snapshots from the supplied fixture. The command 
 - **CE-POC-08:** Keep the latest summary separate from earlier observations and the last definitive status. Never fill a current gap with a previous pass. Historical on-time verification and later exposure may both be true. Snapshot hashes bind the exact inputs, not authenticity. No writes, ingestion from real scanners, or actual compliance determination.
 
 See [Qualys’s note on detection status changing when registry access is lost or restored](https://docs.qualys.com/en/vm/10.38.2.0/knowledgebase/qids_created.htm). A scanner lifecycle label is not evidence that a patch was installed, removed or rolled back.
+
+## Plan a read-only evidence pilot
+
+See the [pilot intake and decision contract](./PILOT-INTAKE.md) for proposed scope ownership, export requirements, and a fictitious tabletop. Do not supply production data to this spike.
