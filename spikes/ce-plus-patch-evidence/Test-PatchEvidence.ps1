@@ -71,6 +71,25 @@ try {
     Assert-Equal (Invoke-Case $case).devices[0].status 'open' 'Observed regression reopens the finding'
 
     $case = New-Case
+    $case.devices = @($case.devices[9])
+    $case.asOf = '2026-11-16T10:00:00Z'
+    $case.devices[0].instances = @($case.devices[0].instances[1])
+    $case.devices[0].instances[0].inventory.observedAt = '2026-11-16T08:00:00Z'
+    $case.devices[0].instances[0].scanner.observedAt = '2026-11-14T09:00:00Z'
+    $mixed = (Invoke-Case $case).devices[0].instances[0]
+    Assert-Equal $mixed.status 'open' 'Positive scanner still keeps current status open'
+    Assert-Equal $mixed.timeliness 'observedAffectedAtOrAfterDeadline' 'Older positive scan does not mask later inventory evidence'
+
+    $case.devices[0].instances[0].inventory.observedAt = '2026-11-15T09:59:59Z'
+    Assert-Equal (Invoke-Case $case).devices[0].instances[0].timeliness 'unknown' 'Pre-deadline observations do not prove a miss'
+
+    $case.devices[0].instances[0].inventory.observedAt = '2026-11-16T08:00:00Z'
+    $case.asOf = '2026-11-30T10:00:00Z'
+    $historical = (Invoke-Case $case).devices[0].instances[0]
+    Assert-Equal $historical.status 'unknown' 'Old observations do not prove current exposure'
+    Assert-Equal $historical.timeliness 'observedAffectedAtOrAfterDeadline' 'Old observations can still prove past exposure'
+
+    $case = New-Case
     $case.devices[0].instances[0].inventory.version = $null
     Assert-Equal (Invoke-Case $case).devices[0].status 'unknown' 'Unknown installation version'
 
@@ -110,7 +129,7 @@ try {
     [IO.File]::WriteAllText($testPath, (' ' * (256KB + 1)))
     Assert-Refused { & $reportScript -FixturePath $testPath } 'exceeds the 256 KiB limit'
 
-    'Passed: ten-device fixture and 17 evidence or input scenarios.'
+    'Passed: ten-device fixture and 20 evidence or input scenarios.'
 } finally {
     if ([IO.File]::Exists($testPath)) { [IO.File]::Delete($testPath) }
     $temp.Delete()

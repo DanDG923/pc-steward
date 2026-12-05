@@ -105,6 +105,7 @@ function Get-Evidence($Instance) {
     $inventoryTime = $null
     $version = $null
     $scannerTime = $null
+    $hasComparableScan = $false
     $outcome = $null
     if ($null -ne $Instance.inventory) {
         Assert-Shape $Instance.inventory @('observedAt', 'coverage', 'version')
@@ -121,23 +122,27 @@ function Get-Evidence($Instance) {
             $Instance.scanner.outcome -isnot [string] -or $Instance.scanner.outcome -cnotin @('affected', 'notDetected')) {
             throw 'Invalid scanner evidence.'
         }
-        if ($Instance.scanner.checkId -ceq $advisory.id -and $Instance.scanner.coverage -ceq 'complete' -and
-            $scannerTime -ge $earliestFresh) { $outcome = $Instance.scanner.outcome }
+        $hasComparableScan = $Instance.scanner.checkId -ceq $advisory.id -and $Instance.scanner.coverage -ceq 'complete'
+        if ($hasComparableScan -and $scannerTime -ge $earliestFresh) { $outcome = $Instance.scanner.outcome }
     }
 
     $status = 'unknown'
     $reason = 'Missing, stale or incomplete inventory for this instance'
-    $timeliness = 'unknown'
+    $hasVersionEvidence = $null -ne $inventoryTime -and $Instance.inventory.coverage -ceq 'complete' -and $null -ne $version
+    $inventoryShowsExposure = $hasVersionEvidence -and $version -lt $fixedVersion
+    $scannerShowsExposure = $hasComparableScan -and $Instance.scanner.outcome -ceq 'affected'
+    # Historical evidence of a missed deadline does not depend on the freshness window for current status.
+    $timeliness = if (($inventoryShowsExposure -and $inventoryTime -ge $dueAt) -or
+        ($scannerShowsExposure -and $scannerTime -ge $dueAt)) {
+        'observedAffectedAtOrAfterDeadline'
+    } else { 'unknown' }
     if ($outcome -ceq 'affected') {
         $status = 'open'
         $reason = 'Covered scanner check reports the finding'
-        if ($scannerTime -ge $dueAt) { $timeliness = 'observedAffectedAtOrAfterDeadline' }
-    } elseif ($null -ne $inventoryTime -and $inventoryTime -ge $earliestFresh -and
-        $Instance.inventory.coverage -ceq 'complete' -and $null -ne $version) {
-        if ($version -lt $fixedVersion) {
+    } elseif ($hasVersionEvidence -and $inventoryTime -ge $earliestFresh) {
+        if ($inventoryShowsExposure) {
             $status = 'open'
             $reason = 'Observed version is below the fixed version'
-            if ($inventoryTime -ge $dueAt) { $timeliness = 'observedAffectedAtOrAfterDeadline' }
         } elseif ($outcome -ceq 'notDetected' -and $inventoryTime -ge $releasedAt -and $scannerTime -ge $inventoryTime) {
             $status = 'verified'
             $reason = 'Fixed version and subsequent covered scanner check agree'
