@@ -1,6 +1,9 @@
 #Requires -Version 7.5
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $SourcePath)
+param(
+    [Parameter(Mandatory)][string] $SourcePath,
+    [switch] $IncludeHistoryMetadata
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -116,6 +119,8 @@ Assert-Array $data.roster 1 100
 Assert-Array $data.inventory 0 1000
 Assert-Array $data.detections 0 1000
 $devices = [Collections.Generic.List[object]]::new()
+$historyScope = [Collections.Generic.List[string]]::new()
+$historyObservations = [ordered]@{}
 $notes = [Collections.Generic.List[object]]::new()
 $deviceIds = New-KeySet
 $scanAliases = New-KeySet
@@ -138,6 +143,11 @@ foreach ($device in $data.roster) {
         Assert-Token $instance.architecture 'x64'
         Assert-Token $instance.channel 'stable'
         $target = [ordered]@{ id = $instance.id; inventory = $null; scanner = $null }
+        if ($IncludeHistoryMetadata) {
+            $historyScope.Add("$($device.id)/$($instance.id)/$($device.scanId)/$($device.inventoryId)/$($instance.architecture)/$($instance.channel)")
+            $historyObservations["$($device.inventoryId)/$($instance.id)"] = @{ device = $device.id; instance = $instance.id }
+            $historyObservations["$($device.scanId)/$($instance.id)"] = @{ device = $device.id; instance = $instance.id }
+        }
         $inventoryMap.Add("$($device.inventoryId)/$($instance.id)", $target)
         $detectionMap.Add("$($device.scanId)/$($instance.id)", $target)
         $instances.Add($target)
@@ -185,6 +195,13 @@ foreach ($source in @('inventory','detections')) {
             throw "Source reveals an undeclared in-scope installation: $key. Correct the roster before reporting."
         }
         $target = $map[$key]
+        if ($IncludeHistoryMetadata) {
+            $historyObservations[$key][$source] = if ($source -ceq 'inventory') {
+                [ordered]@{ observedAt = $row.observedAt; coverage = $row.coverage; version = $row.version }
+            } else {
+                [ordered]@{ observedAt = $row.observedAt; coverage = $row.coverage; status = $row.status }
+            }
+        }
         if ($source -ceq 'inventory') {
             $target.inventory = [ordered]@{ observedAt = $row.observedAt; coverage = $row.coverage; version = $row.version }
             continue
@@ -208,7 +225,7 @@ foreach ($device in $devices) {
     }
 }
 
-[ordered]@{
+$output = [ordered]@{
     sourceSha256 = $sourceFile.sha256
     fixture = [ordered]@{
         schema = 'pcst-synthetic-patch-evidence-v1'
@@ -220,4 +237,12 @@ foreach ($device in $devices) {
     currentFix = [ordered]@{ id = $c.currentFix.id; releasedAt = $c.currentFix.releasedAt
         fixedVersion = $c.currentFix.fixedVersion; supersedes = $c.currentFix.supersedes }
     diagnostics = $notes
-} | ConvertTo-Json -Depth 12
+}
+if ($IncludeHistoryMetadata) {
+    $output.history = [ordered]@{
+        scope = @($historyScope | Sort-Object -CaseSensitive)
+        firstFixId = $c.firstFix.id
+        observations = @($historyObservations.Values)
+    }
+}
+$output | ConvertTo-Json -Depth 12
