@@ -59,3 +59,17 @@ See [Qualys’s note on detection status changing when registry access is lost o
 ## Plan a read-only evidence pilot
 
 See the [pilot intake and decision contract](./PILOT-INTAKE.md) for proposed scope ownership, export requirements, and a fictitious tabletop. Do not supply production data to this spike.
+
+## Review scope changes without merging patch histories
+
+```powershell
+& "$spike/Get-PatchScopeLedger.ps1" -SourcePaths @('./snapshot-1.json', './snapshot-2.json') -Transitions @(
+    'demo-device-01|exit|2026-11-19T09:00:00Z|retired|DEMO-APP-0001|demo-scope-owner'
+    'demo-device-03|enter|2026-11-19T09:00:00Z|enrolled|DEMO-APP-0002|demo-scope-owner'
+)
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchScopeLedger.ps1
+```
+
+- **CE-POC-09:** Every roster difference requires exactly one typed synthetic assertion effective after the preceding snapshot and no later than the current one. The earlier roster, statuses and input digest remain unchanged. The fixture can assert who approved a change but neither authenticates that person nor verifies real permission. The first snapshot is a declared baseline, not proof of its enrollment history.
+- **CE-POC-10:** A re-enrolled device starts a separate episode and cannot use an observation predating that entry. A continuing device must keep the same declared installation keys and aliases; an alias cannot move between devices, even after an exit. Missing evidence leaves in-scope endpoints unknown. Unknown aliases, unsupported changes within an interval, contradictions and unused assertions refuse the ledger.
+- This report keeps per-snapshot and per-episode evidence; it does not merge histories, infer changes between observations, or reset an advisory deadline. An exit is never a patch, and an empty current roster or installation-level scope edits are not supported. The existing fixed-scope history command is unchanged.
