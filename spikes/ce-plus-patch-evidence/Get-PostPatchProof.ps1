@@ -70,6 +70,7 @@ $disposition = if ($postChangeExposure) { 'exposure-observed-after-change' }
     asOf = $history.asOf
     currentAdvisoryStatus = $latest.status
     observedTimeliness = $latest.timeliness
+    historicallyObservedAffectedAtOrAfterDeadline = $trail.observedAffectedAtOrAfterDeadline
     disposition = $disposition
     minimumProposedVersionObserved = $minimumProposedVersionObserved
     inventoryObservedAt = $latest.inventoryObservedAt

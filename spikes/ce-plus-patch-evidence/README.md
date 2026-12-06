@@ -2,6 +2,14 @@
 
 Synthetic, read-only spike, separate from the packaged PC Steward app. It reconciles one fictitious high-risk advisory and one application channel against mock inventory and scanner observations for declared device/installation pairs. It does not scan, remediate, read a real Qualys export, call services, elevate, write a report file, or certify anything. Do not supply employer data.
 
+## Start with the offline reviewer walkthrough
+
+```powershell
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Show-CEPlusWalkthrough.ps1
+```
+
+This requires no input files beyond the shipped fictional fixture, no network or credentials, and no live scanner or installations. It prepares temporary synthetic snapshots and deletes only its own temporary directory. See [what to look for and what the demo cannot validate](./REVIEW.md).
+
 ## Run
 
 PowerShell 7.5+, no modules required. From the repository root:
