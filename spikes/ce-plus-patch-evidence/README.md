@@ -82,3 +82,13 @@ pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchReviewQueue.ps1
 ```
 
 **CE-POC-11.** Order one fictitious advisory's exact installation rows by current open exposure, missing evidence, then already verified. Propose the exact documented successor only on fresh independently evaluated affected-version evidence for a machine copy; emit an applicability-review item for per-user context or an open scanner finding without an affected version. The original deadline and observations remain separate from the proposed action. The queue includes no package, deployment instruction, approval or executable plan. The synthetic catalogue assumes a supported application and a known fix; it cannot ingest unsupported products, production advisories or arbitrary package sources. A real plan would require separate vendor and change-control verification.
+
+## Reconcile evidence after an asserted change
+
+```powershell
+& "$spike/Get-PostPatchProof.ps1" -BeforePath './before.json' -AfterPath './after.json' `
+    -Device 'demo-device-01' -AssertedChangeAt '2026-11-23T09:00:00Z'
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PostPatchProof.ps1
+```
+
+**CE-POC-12.** Compare two fictional fixed-roster snapshots around an asserted change time. Rebuild the selected machine's proposal from the before snapshot; bind both inputs by hash and retain the first-fix deadline. The proof requires a comparable complete version observation strictly after the asserted time, at least the version proposed, and a fresh same-advisory check at or after that observation. Post-change evidence of exposure overrides closure. A version meeting the advisory's first fix but below the proposal may clear the advisory without verifying the proposed result. A claim or installer report, a filtered Fixed row, a pre-change scan, and a source identity change cannot verify a result. This is observation, not proof that a particular job caused the install, or that no unseen re-enrolment occurred between snapshots; only use the fixed-scope comparison when identity continuity is independently established.
