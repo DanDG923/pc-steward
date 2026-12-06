@@ -73,3 +73,12 @@ pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchScopeLedger.ps1
 - **CE-POC-09:** Every roster difference requires exactly one typed synthetic assertion effective after the preceding snapshot and no later than the current one. The earlier roster, statuses and input digest remain unchanged. The fixture can assert who approved a change but neither authenticates that person nor verifies real permission. The first snapshot is a declared baseline, not proof of its enrollment history.
 - **CE-POC-10:** A re-enrolled device starts a separate episode and cannot use an observation predating that entry. A continuing device must keep the same declared installation keys and aliases; an alias cannot move between devices, even after an exit. Missing evidence leaves in-scope endpoints unknown. Unknown aliases, unsupported changes within an interval, contradictions and unused assertions refuse the ledger.
 - This report keeps per-snapshot and per-episode evidence; it does not merge histories, infer changes between observations, or reset an advisory deadline. An exit is never a patch, and an empty current roster or installation-level scope edits are not supported. The existing fixed-scope history command is unchanged.
+
+## Review next patch actions without executing anything
+
+```powershell
+& "$spike/Get-PatchReviewQueue.ps1" -SourcePath "$spike/ten-device-sources.json"
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchReviewQueue.ps1
+```
+
+**CE-POC-11.** Order one fictitious advisory's exact installation rows by current open exposure, missing evidence, then already verified. Propose the exact documented successor only on fresh independently evaluated affected-version evidence for a machine copy; emit an applicability-review item for per-user context or an open scanner finding without an affected version. The original deadline and observations remain separate from the proposed action. The queue includes no package, deployment instruction, approval or executable plan. The synthetic catalogue assumes a supported application and a known fix; it cannot ingest unsupported products, production advisories or arbitrary package sources. A real plan would require separate vendor and change-control verification.
