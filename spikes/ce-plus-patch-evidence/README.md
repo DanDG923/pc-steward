@@ -100,4 +100,20 @@ pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PostPatchProof.ps1
 pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchAdvisoryPortfolio.ps1
 ```
 
-**CE-POC-13.** Compare 2–8 fictitious advisories (`DEMO-001` through `DEMO-008`) for the same demo browser, at one assessment time, using the same declared installations and source aliases. Count devices once and retain a separate row per advisory and installation. Order open exposure before unknown coverage, then by each original deadline. Report the earliest unresolved deadline separately. Never use a clean check from one advisory to clear another, or use another snapshot to fill missing inventory. Reject contradictory inventory, duplicate advisory IDs, alias drift and conflicting fix IDs; keep proposed actions separate. This is evidence for only the supplied advisory set, not proof that the set is exhaustive or that the estate is fully patched.
+**CE-POC-13.** Compare 1–8 fictitious advisories (`DEMO-001` through `DEMO-008`) for the same demo browser, at one assessment time, using the same declared installations and source aliases. Count devices once and retain a separate row per advisory and installation. Order open exposure before unknown coverage, then by each original deadline. Report the earliest unresolved deadline separately. Never use a clean check from one advisory to clear another, or use another snapshot to fill missing inventory. Reject contradictory inventory, duplicate advisory IDs, alias drift and conflicting fix IDs; keep proposed actions separate. This is evidence for only the supplied advisory set, not proof that the set is exhaustive or that the estate is fully patched.
+
+## Require the planned advisory set before reporting totals
+
+```powershell
+$expected = @{
+    AssessmentId = 'DEMO-ASSESS-001'
+    ExpectedAsOf = '2026-11-22T12:00:00Z'
+    ExpectedScopeSha256 = '695510fcfcc3ce454ca2475f959f6516d2836fdd41335842178bc7a3cd5323f1'
+    ExpectedAdvisoryIds = @('DEMO-001', 'DEMO-002')
+    SourcePaths = @('./check-a.json', './check-b.json')
+}
+& "$spike/Get-PatchAssessmentEnvelope.ps1" @expected
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchAssessmentEnvelope.ps1
+```
+
+**CE-POC-14.** Commit to the expected advisory IDs, assessment timestamp and approved roster before reviewing evidence. Derive the scope fingerprint from an independently reviewed demo roster, not from whatever subset arrived: ordinal-sort the exact `device/installation/scan-alias/inventory-alias/architecture/channel` strings, join with `|` without a terminal newline, and hash the UTF-8 bytes with SHA-256. The example digest identifies the existing ten-device roster. When any expected advisory source is missing, withhold aggregate totals and show the missing IDs, source fingerprints and known open rows from the supplied sources. Reject extra or duplicate IDs and unmatched date or scope. “All expected sources supplied” is a check of the caller's declaration, not proof of scanner coverage or of a complete fleet/advisory universe. This does not authenticate an approver.
