@@ -98,7 +98,7 @@ if ($data.scannerBatch.complete -isnot [bool] -or $data.scannerBatch.includesFix
 }
 $c = $data.catalogue
 Assert-Fields $c @('id','product','channel','architecture','firstFix','currentFix')
-Assert-Token $c.id 'DEMO-001'
+Assert-Token $c.id 'DEMO-00[1-8]'
 Assert-Token $c.product 'Demo Browser'
 Assert-Token $c.channel 'stable'
 Assert-Token $c.architecture 'x64'

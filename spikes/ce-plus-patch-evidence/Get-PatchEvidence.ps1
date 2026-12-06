@@ -95,7 +95,7 @@ $asOf = Read-Utc $inputData.asOf
 $earliestFresh = $asOf.AddDays(-7)
 $advisory = $inputData.advisory
 Assert-Shape $advisory @('id', 'product', 'channel', 'releasedAt', 'fixedVersion')
-if ($advisory.id -isnot [string] -or $advisory.id -cne 'DEMO-001' -or
+if ($advisory.id -isnot [string] -or $advisory.id -cnotmatch '\ADEMO-00[1-8]\z' -or
     $advisory.product -isnot [string] -or $advisory.product -cne 'Demo Browser' -or
     $advisory.channel -isnot [string] -or $advisory.channel -cne 'stable') {
     throw 'This prototype covers one synthetic high-risk advisory and product channel.'

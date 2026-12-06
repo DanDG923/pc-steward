@@ -92,3 +92,12 @@ pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PostPatchProof.ps1
 ```
 
 **CE-POC-12.** Compare two fictional fixed-roster snapshots around an asserted change time. Rebuild the selected machine's proposal from the before snapshot; bind both inputs by hash and retain the first-fix deadline. The proof requires a comparable complete version observation strictly after the asserted time, at least the version proposed, and a fresh same-advisory check at or after that observation. Post-change evidence of exposure overrides closure. A version meeting the advisory's first fix but below the proposal may clear the advisory without verifying the proposed result. A claim or installer report, a filtered Fixed row, a pre-change scan, and a source identity change cannot verify a result. This is observation, not proof that a particular job caused the install, or that no unseen re-enrolment occurred between snapshots; only use the fixed-scope comparison when identity continuity is independently established.
+
+## Compare declared advisories for one demo product
+
+```powershell
+& "$spike/Get-PatchAdvisoryPortfolio.ps1" -SourcePaths @('./check-a.json', './check-b.json')
+pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchAdvisoryPortfolio.ps1
+```
+
+**CE-POC-13.** Compare 2–8 fictitious advisories (`DEMO-001` through `DEMO-008`) for the same demo browser, at one assessment time, using the same declared installations and source aliases. Count devices once and retain a separate row per advisory and installation. Order open exposure before unknown coverage, then by each original deadline. Report the earliest unresolved deadline separately. Never use a clean check from one advisory to clear another, or use another snapshot to fill missing inventory. Reject contradictory inventory, duplicate advisory IDs, alias drift and conflicting fix IDs; keep proposed actions separate. This is evidence for only the supplied advisory set, not proof that the set is exhaustive or that the estate is fully patched.
