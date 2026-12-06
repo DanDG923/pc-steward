@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string[]] $SourcePaths)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($SourcePaths.Count -notin (2..8)) { throw 'Provide 2 to 8 synthetic advisory snapshots.' }
+if ($SourcePaths.Count -notin (1..8)) { throw 'Provide 1 to 8 synthetic advisory snapshots.' }
 
 $assemble = Join-Path $PSScriptRoot 'Get-PatchReviewQueue.ps1'
 $normalize = Join-Path $PSScriptRoot 'ConvertTo-PatchEvidenceFixture.ps1'
@@ -20,7 +20,9 @@ foreach ($path in $SourcePaths) {
     $queue = & $assemble -SourcePath $path | ConvertFrom-Json -AsHashtable -DateKind String
     if ($source.sourceSha256 -cne $queue.sourceSha256) { throw 'An input snapshot changed while being evaluated.' }
 
-    $scope = $source.history.scope -join '|'
+    $keys = [string[]]$source.history.scope
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $scope = $keys -join '|'
     if ($null -ne $expectedScope -and $expectedScope -cne $scope) {
         throw 'Advisories must use the same declared installations and source aliases.'
     }
@@ -71,9 +73,12 @@ foreach ($path in $SourcePaths) {
         $obligations.Add([pscustomobject]$row)
     }
 }
+$scopeBytes = [Text.Encoding]::UTF8.GetBytes($expectedScope)
+$scopeDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($scopeBytes)).ToLowerInvariant()
 $active = @($obligations | Where-Object { $_.evidenceStatus -cne 'verified' })
 [ordered]@{
     schema = 'pcst-synthetic-advisory-portfolio-v1'; asOf = $asOf
+    declaredScopeSha256 = $scopeDigest
     scopeClaim = 'declared-advisories-and-installations-only'
     deviceSummary = [ordered]@{
         scoped = $deviceStates.Count
