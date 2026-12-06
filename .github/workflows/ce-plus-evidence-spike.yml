@@ -31,3 +31,4 @@ jobs:
           & ./spikes/ce-plus-patch-evidence/Test-PatchEvidenceHistory.ps1
           & ./spikes/ce-plus-patch-evidence/Test-PatchScopeLedger.ps1
           & ./spikes/ce-plus-patch-evidence/Test-PatchReviewQueue.ps1
+          & ./spikes/ce-plus-patch-evidence/Test-PostPatchProof.ps1
