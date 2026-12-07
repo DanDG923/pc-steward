@@ -103,16 +103,24 @@ Assert-Token $c.product 'Demo Browser'
 Assert-Token $c.channel 'stable'
 Assert-Token $c.architecture 'x64'
 Assert-Fields $c.firstFix @('id','releasedAt','fixedVersion')
-Assert-Fields $c.currentFix @('id','releasedAt','fixedVersion','supersedes')
-foreach ($fix in @($c.firstFix,$c.currentFix)) { Assert-Token $fix.id 'DEMO-FIX-[0-9]{3}' }
-Assert-Token $c.currentFix.supersedes 'DEMO-FIX-[0-9]{3}'
+Assert-Token $c.firstFix.id 'DEMO-FIX-[0-9]{3}'
 $firstTime = Read-Time $c.firstFix.releasedAt
-$currentTime = Read-Time $c.currentFix.releasedAt
 $firstVersion = Read-Version $c.firstFix.fixedVersion
-$currentVersion = Read-Version $c.currentFix.fixedVersion
-if ($c.currentFix.supersedes -cne $c.firstFix.id -or $c.currentFix.id -ceq $c.firstFix.id -or
-    $currentTime -le $firstTime -or $currentTime -gt $asOf -or $currentVersion -le $firstVersion) {
-    throw 'Expected a distinct, later, available successor to the first applicable fix.'
+if ($firstTime -gt $asOf) { throw 'The first applicable fix is not yet available at assessment time.' }
+$effectiveFix = [ordered]@{ id = $c.firstFix.id; releasedAt = $c.firstFix.releasedAt
+    fixedVersion = $c.firstFix.fixedVersion; supersedes = $null }
+if ($null -ne $c.currentFix) {
+    Assert-Fields $c.currentFix @('id','releasedAt','fixedVersion','supersedes')
+    Assert-Token $c.currentFix.id 'DEMO-FIX-[0-9]{3}'
+    Assert-Token $c.currentFix.supersedes 'DEMO-FIX-[0-9]{3}'
+    $currentTime = Read-Time $c.currentFix.releasedAt
+    $currentVersion = Read-Version $c.currentFix.fixedVersion
+    if ($c.currentFix.supersedes -cne $c.firstFix.id -or $c.currentFix.id -ceq $c.firstFix.id -or
+        $currentTime -le $firstTime -or $currentTime -gt $asOf -or $currentVersion -le $firstVersion) {
+        throw 'Expected a distinct, later, available successor to the first applicable fix.'
+    }
+    $effectiveFix = [ordered]@{ id = $c.currentFix.id; releasedAt = $c.currentFix.releasedAt
+        fixedVersion = $c.currentFix.fixedVersion; supersedes = $c.currentFix.supersedes }
 }
 
 Assert-Array $data.roster 1 100
@@ -234,8 +242,7 @@ $output = [ordered]@{
             releasedAt = $c.firstFix.releasedAt; fixedVersion = $c.firstFix.fixedVersion }
         devices = $devices
     }
-    currentFix = [ordered]@{ id = $c.currentFix.id; releasedAt = $c.currentFix.releasedAt
-        fixedVersion = $c.currentFix.fixedVersion; supersedes = $c.currentFix.supersedes }
+    currentFix = $effectiveFix
     diagnostics = $notes
 }
 if ($IncludeHistoryMetadata) {

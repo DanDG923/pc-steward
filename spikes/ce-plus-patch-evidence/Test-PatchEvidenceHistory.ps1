@@ -69,6 +69,29 @@ try {
     Assert-Equal $unknown.currentSummary.unknown 1 'Latest missing coverage remains unknown'
     Assert-Equal $unknown.installations[0].lastDefinitiveStatus 'verified' 'Historical status separately labeled'
 
+    # Before a successor is available, the first applicable fix is also the current one.
+    $firstOnly = New-Snapshot '14' 'Fixed' 'complete' '2.0.0.0'
+    $firstOnly.catalogue.currentFix = $null
+    $later = New-Snapshot '22' 'Fixed' 'incomplete' '2.0.0.0'
+    $later.catalogue.currentFix.releasedAt = '2026-11-19T10:00:00Z'
+    $firstHistory = Invoke-History @($firstOnly, $later)
+    Assert-Equal $firstHistory.dueAt '2026-11-15T10:00:00Z' 'A successor never moves the first-fix deadline'
+    Assert-Equal $firstHistory.snapshots[0].currentFix.id 'DEMO-FIX-001' 'Use first fix before a successor exists'
+    Assert-Equal $firstHistory.snapshots[0].currentFix.supersedes $null 'First fix is not its own predecessor'
+    Assert-Equal $firstHistory.snapshots[1].currentFix.id 'DEMO-FIX-002' 'Use successor once available'
+    Assert-Equal $firstHistory.currentSummary.unknown 1 'Historical fix cannot clear missing current proof'
+    Assert-Equal $firstHistory.installations[0].verifiedByDeadline $true 'Timely closure survives missing current proof'
+    $missing = New-Snapshot '14' 'Fixed' 'complete' '2.0.0.0'
+    $missing.catalogue.Remove('currentFix')
+    Assert-Rejected @($missing, $later) 'currentFix'
+    $futureFirst = New-Snapshot '14' 'Fixed' 'complete' '2.0.0.0'
+    $futureFirst.catalogue.currentFix = $null
+    $futureFirst.catalogue.firstFix.releasedAt = '2026-11-15T10:00:00Z'
+    Assert-Rejected @($futureFirst, $later) 'first applicable fix is not yet available'
+    $futureSuccessor = New-Snapshot '14' 'Fixed' 'complete' '2.0.0.0'
+    $futureSuccessor.catalogue.currentFix.releasedAt = '2026-11-19T10:00:00Z'
+    Assert-Rejected @($futureSuccessor, $later) 'available successor'
+
     Assert-Rejected @($reopened, $active) 'strictly increasing'
     Assert-Rejected @($active, $active) 'strictly increasing'
     $regressed = New-Snapshot '16' 'ReOpened' 'complete' '1.9.0.0'
