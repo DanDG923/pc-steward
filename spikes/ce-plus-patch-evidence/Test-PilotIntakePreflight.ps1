@@ -58,3 +58,6 @@ try {
     [IO.File]::Delete($file)
     Assert-Case 'Omitted inventory file' BLOCKED 1
 } finally { $root.Delete($true) }
+
+# Report suite success after every assertion and cleanup has completed.
+exit 0
