@@ -52,6 +52,33 @@ try {
     Assert-Equal $item.evidenceNeeded.Count 3 'Require separate post-change proof'
     Assert-Equal $report.sourceSha256 (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() 'Bind exact source input'
 
+    $successor = $data.catalogue.currentFix
+    $data.catalogue.currentFix = $null
+    $firstItem = Get-Item (Invoke-Queue $data) 'demo-device-01' 'machine'
+    Assert-Equal $firstItem.proposedFix.id $data.catalogue.firstFix.id 'Propose the available first fix'
+    Assert-Equal $firstItem.proposedFix.version $data.catalogue.firstFix.fixedVersion 'Use exact first-fix version'
+    Assert-Equal $firstItem.proposedFix.releasedAt $data.catalogue.firstFix.releasedAt 'Keep exact publication time'
+    Assert-Equal $firstItem.proposedFix.supersedes $null 'No invented supersedence'
+    Assert-Equal $firstItem.proposedFix.approvalRequired $true 'First-fix proposal still requires approval'
+    Assert-Equal $firstItem.originalDueAt $item.originalDueAt 'Same deadline with or without a successor'
+
+    $firstAt = $data.catalogue.firstFix.releasedAt
+    $data.catalogue.firstFix.releasedAt = $data.asOf
+    $available = Get-Item (Invoke-Queue $data) 'demo-device-01' 'machine'
+    Assert-Equal $available.proposedFix.id $data.catalogue.firstFix.id 'First fix is available exactly at asOf'
+    $data.catalogue.firstFix.releasedAt = '2026-11-22T12:00:01Z'
+    Assert-Rejected $data 'first applicable fix is not yet available'
+    $data.catalogue.firstFix.releasedAt = $firstAt
+    foreach ($malformed in @(@{}, @(), $false, '')) {
+        $data.catalogue.currentFix = $malformed
+        Assert-Rejected $data 'Expected an object'
+    }
+    $data.catalogue.currentFix = $successor
+    $successorId = $successor.id
+    $successor.id = $data.catalogue.firstFix.id
+    Assert-Rejected $data 'available successor'
+    $successor.id = $successorId
+
     $data.inventory[0].observedAt = '2026-11-12T10:00:00Z'
     Assert-Equal (Get-Item (Invoke-Queue $data) 'demo-device-01' 'machine').disposition 'review-applicability' 'Scanner-only finding cannot select a fix'
     $data.inventory[0].observedAt = '2026-11-22T10:00:00Z'
