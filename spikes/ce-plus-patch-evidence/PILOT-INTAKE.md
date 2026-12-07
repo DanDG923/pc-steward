@@ -53,3 +53,9 @@ Expected current device summary: **6 scoped / 1 verified / 2 open / 3 unknown**.
 ## Before handling any non-synthetic data
 
 Obtain explicit permission and a named scope/data owner; use an approved location, minimal pseudonymous fields, local read-only offline processing and bounded retention. Do not pull tokens or credentials, send data outside the approved location, or run scans or fixes. Avoid including names, serials, customer labels, raw paths or process payloads in examples or the repo. Require the reviewer to reproduce all six dispositions plus refusal cases independently. A production pilot is only ready when both source owners can prove coverage and attribution for the proposed sample and agree how to handle unknowns. If they cannot, narrow the claim or add an approved independent evidence source rather than lowering the threshold.
+
+### Standalone fictional package preflight
+
+Run `pwsh -NoProfile -File ./Get-PilotIntakePreflight.ps1 -PackagePath <local-directory> -ScopeId scope-01` from this directory. The package contains exactly one manifest and four JSON snapshots named for their roles (roster, inventory, scanner and vendor). The companion `Test-PilotIntakePreflight.ps1` builds a complete fictional example in a disposable directory. Each snapshot declares its role, scope, observation UTC and rows. The roster contains unique pseudonymous device IDs. The manifest binds each file's exact bytes and row count to its role and declares the common UTC window, coverage and known gaps.
+
+READY (exit 0) means the declared package passed structural checks. INCOMPLETE (2) identifies roles with declared coverage gaps. BLOCKED (1) identifies an invalid or missing input. Hashes do not prove provenance or completeness. This preflight checks snapshot metadata and roster identity only; application observations and patch decisions require separate review.
