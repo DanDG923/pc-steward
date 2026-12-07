@@ -1,0 +1,112 @@
+name: Native Windows MinGit evidence lab
+on:
+  pull_request:
+    branches: [ce-plus/synthetic-review-walkthrough]
+    paths: [.github/workflows/ce-plus-native-windows-mingit.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Verify two public MinGit bundles and inspect native file metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $lab = Join-Path $env:RUNNER_TEMP ('ce-plus-mingit-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $lab | Out-Null
+          $old = @{
+            tag = 'v2.50.0.windows.2'
+            zip = 'MinGit-2.50.0.2-64-bit.zip'
+            archive = '6d28c7e9f9c219a16c078c94a80492dd10fa309fbd17a67b2230736fdfb263b9'
+            version = '2.50.0.windows.2'
+            launcher = '5db0e3a8e7b6cb0aa793b8f11b8caa2317c9da7189e4ab38c027f4fac0bc5a33'
+            core = '66cf7ee5b9abeb81c20f4153e27be09a2de214befced71862537923f6d02d382'
+          }
+          $new = @{
+            tag = 'v2.50.1.windows.1'
+            zip = 'MinGit-2.50.1-64-bit.zip'
+            archive = '6f672aebe9e488a246efd6875f9197dbc0d9a40100e218acc3877cba2b206c45'
+            version = '2.50.1.windows.1'
+            launcher = 'c954fcc8e65a38450895ca65d308ecaee63f044d16494b5385faa5e036a3facb'
+            core = '11ce9bfcb40927767c474326ee87477079e1cc24a9782e69936b3351b6c3c205'
+          }
+          function Observe-Image([string] $Path) {
+            $file = Get-Item -LiteralPath $Path
+            $bytes = [IO.File]::ReadAllBytes($file.FullName)
+            if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5A4D) { throw 'Expected an MZ header' }
+            $pe = [BitConverter]::ToInt32($bytes, 60)
+            if ($pe -lt 64 -or $pe -gt ($bytes.Length - 6) -or [BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550) { throw 'Expected a PE header' }
+            [pscustomobject] @{
+              Version = [Diagnostics.FileVersionInfo]::GetVersionInfo($file.FullName).FileVersion
+              Sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+              Machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+            }
+          }
+          function Stage-Bundle($Expected) {
+            $root = Join-Path $lab $Expected.tag
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $zipPath = Join-Path $root 'source.zip'
+            $url = 'https://github.com/git-for-windows/git/releases/download/' + $Expected.tag + '/' + $Expected.zip
+            Invoke-WebRequest -Uri $url -OutFile $zipPath -TimeoutSec 100
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash -ine $Expected.archive) { throw 'Archive SHA-256 mismatch' }
+            $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+              foreach ($spec in @(@{role='launcher'; entry='cmd/git.exe'}, @{role='core'; entry='mingw64/bin/git.exe'})) {
+                $hits = @($zip.Entries | Where-Object FullName -CEQ $spec.entry)
+                if ($hits.Count -ne 1 -or $hits[0].Length -gt 24MB) { throw 'Unexpected executable archive entry' }
+                $target = Join-Path $root $spec.entry
+                New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($hits[0], $target)
+                $row = Observe-Image $target
+                if ($row.Sha -cne $Expected[$spec.role] -or $row.Machine -ne 0x8664 -or $row.Version -cne $Expected.version) {
+                  throw "Windows metadata mismatch for $($Expected.tag) / $($spec.role): $($row.Version)"
+                }
+                Write-Host "$($Expected.tag) $($spec.role): $($row.Version), x64, $($row.Sha)"
+              }
+            } finally { $zip.Dispose() }
+            $root
+          }
+          $oldRoot = Stage-Bundle $old
+          $newRoot = Stage-Bundle $new
+          Copy-Item -LiteralPath (Join-Path $newRoot 'cmd/git.exe') -Destination (Join-Path $oldRoot 'cmd/git.exe') -Force
+          $mixedLauncher = Observe-Image (Join-Path $oldRoot 'cmd/git.exe')
+          $mixedCore = Observe-Image (Join-Path $oldRoot 'mingw64/bin/git.exe')
+          if ($mixedLauncher.Sha -cne $new.launcher -or $mixedLauncher.Version -cne $new.version -or
+              $mixedCore.Sha -cne $old.core -or $mixedCore.Version -cne $old.version -or
+              $mixedLauncher.Machine -ne 0x8664 -or $mixedCore.Machine -ne 0x8664) {
+            throw 'Expected new launcher and independently visible old core in the same root'
+          }
+          # File receipt only. Never insert a scanner result or an absolute runner path.
+          $receipt = [ordered]@{
+            schema = 'pcst-native-file-lab-v1'
+            scope = 'isolated-public-release-fixture-only'
+            scenario = 'new-launcher-old-core'
+            product = 'Git for Windows MinGit'
+            architecture = 'x64'
+            observedAtUtc = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            scannerEvidence = 'not-collected'
+            components = @(
+              [ordered]@{
+                role = 'launcher'; fixturePath = 'cmd/git.exe'; fileVersion = $mixedLauncher.Version
+                sha256 = $mixedLauncher.Sha; verifiedArchiveSha256 = $new.archive
+              },
+              [ordered]@{
+                role = 'core'; fixturePath = 'mingw64/bin/git.exe'; fileVersion = $mixedCore.Version
+                sha256 = $mixedCore.Sha; verifiedArchiveSha256 = $old.archive
+              }
+            )
+          }
+          $receiptJson = ConvertTo-Json -InputObject $receipt -Depth 5 -Compress
+          @(
+            '### Native Windows MinGit evidence proof'
+            'Both official archives matched pinned SHA-256. Native Windows file versions, path-specific hashes and PE architecture matched all four images.'
+            'Replacing only the launcher left the earlier core visible in the same root.'
+            'No package executable was run. This is sample file evidence, not scanner closure or CE+ readiness.'
+            ''
+            '```json'
+            $receiptJson
+            '```'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
