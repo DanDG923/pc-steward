@@ -125,3 +125,13 @@ pwsh -NoProfile -File ./spikes/ce-plus-patch-evidence/Test-PatchAssessmentEnvelo
 ```
 
 **CE-POC-14.** Commit to the expected advisory IDs, assessment timestamp and approved roster before reviewing evidence. Derive the scope fingerprint from an independently reviewed demo roster, not from whatever subset arrived: ordinal-sort the exact `device/installation/scan-alias/inventory-alias/architecture/channel` strings, join with `|` without a terminal newline, and hash the UTF-8 bytes with SHA-256. The example digest identifies the existing ten-device roster. When any expected advisory source is missing, withhold aggregate totals and show the missing IDs, source fingerprints and known open rows from the supplied sources. Reject extra or duplicate IDs and unmatched date or scope. “All expected sources supplied” is a check of the caller's declaration, not proof of scanner coverage or of a complete fleet/advisory universe. This does not authenticate an approver.
+
+## Explicit single-application pilot profile (fictional inputs)
+
+From this directory, with PowerShell 7.5 or later:
+
+```powershell
+./Get-PatchEvidence.ps1 -ProfilePath ./example-pilot-profile.json -SourcePath ./example-pilot-sources.json
+```
+
+The independent profile selects one publisher, product, channel and architecture. Each catalogue entry, declared copy and observation must state that identity exactly. The source roster declares the device/copy obligations, including non-reporting devices. The fictional example expects one verified machine copy and one unknown device. This entry point supports a single normalised snapshot with the existing synthetic ID, version and copy formats. It does not import native exports or establish source authenticity.

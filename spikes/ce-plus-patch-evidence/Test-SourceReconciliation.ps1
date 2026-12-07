@@ -149,7 +149,42 @@ try {
     $case.catalogue.currentFix.releasedAt = '2026-11-24T10:00:00Z'
     Assert-Rejected $case 'a current action not available as of the report' 'later, available successor'
 
-    'Passed: ten-device source reconciliation and 19 additional scenarios.'
+    $profilePath = Join-Path $PSScriptRoot 'example-pilot-profile.json'
+    $samplePath = Join-Path $PSScriptRoot 'example-pilot-sources.json'
+    $pilot = & $report -SourcePath $samplePath -ProfilePath $profilePath | ConvertFrom-Json -DateKind String
+    Assert-Equal $pilot.advisory.publisher 'Linden Studio' 'Pilot publisher'
+    Assert-Equal $pilot.advisory.product 'Pebble Reader' 'Pilot product'
+    Assert-Equal $pilot.advisory.channel 'beta' 'Pilot channel'
+    Assert-Equal $pilot.advisory.architecture 'arm64' 'Pilot architecture'
+    Assert-Equal $pilot.summary.scoped 2 'Frozen pilot roster'
+    Assert-Equal $pilot.devices[0].status 'verified' 'Exact independent copy observations'
+    Assert-Equal $pilot.devices[1].status 'unknown' 'Non-reporting pilot device retained'
+
+    foreach ($scenario in 'channel','architecture','publisher','product','missing scope','ambiguous copy','missing profile','ambiguous profile') {
+        $data = ConvertFrom-Json ([IO.File]::ReadAllText($samplePath)) -AsHashtable -DateKind String
+        $params = @{ SourcePath = $testPath; ProfilePath = $profilePath }
+        switch ($scenario) {
+            'channel' { $data.inventory[0].channel = 'stable' }
+            'architecture' { $data.detections[0].architecture = 'x64' }
+            'publisher' { $data.inventory[0].publisher = 'Another Studio' }
+            'product' { $data.catalogue.product = 'Another Reader' }
+            'missing scope' { $data.roster[0].instances = @() }
+            'ambiguous copy' { $data.roster[0].instances += $data.roster[0].instances[0] }
+            'missing profile' { $params.ProfilePath = Join-Path $temp.FullName 'absent.json' }
+            'ambiguous profile' {
+                $params.SourcePath = $samplePath
+                $params.ProfilePath = $testPath
+            }
+        }
+        $json = if ($scenario -eq 'ambiguous profile') {
+            [IO.File]::ReadAllText($profilePath).Replace('"product":', '"product":"Another Reader","product":')
+        } else { ConvertTo-Json $data -Depth 12 }
+        [IO.File]::WriteAllText($testPath, $json)
+        try { & $report @params | Out-Null } catch { continue }
+        throw "Expected pilot entry point to reject $scenario."
+    }
+
+    'Passed: ten-device source reconciliation and negative cases, including explicit pilot profile checks.'
 } finally {
     if ([IO.File]::Exists($testPath)) { [IO.File]::Delete($testPath) }
     $temp.Delete()

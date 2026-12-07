@@ -1,0 +1,83 @@
+{
+  "schema": "pcst-synthetic-pilot-sources-v1",
+  "asOf": "2026-11-22T12:00:00Z",
+  "scannerBatch": {
+    "complete": true,
+    "includesFixed": true
+  },
+  "roster": [
+    {
+      "id": "demo-device-01",
+      "scanId": "demo-scan-01",
+      "inventoryId": "demo-inv-01",
+      "instances": [
+        {
+          "id": "machine",
+          "architecture": "arm64",
+          "channel": "beta",
+          "publisher": "Linden Studio",
+          "product": "Pebble Reader"
+        }
+      ]
+    },
+    {
+      "id": "demo-device-02",
+      "scanId": "demo-scan-02",
+      "inventoryId": "demo-inv-02",
+      "instances": [
+        {
+          "id": "machine",
+          "architecture": "arm64",
+          "channel": "beta",
+          "publisher": "Linden Studio",
+          "product": "Pebble Reader"
+        }
+      ]
+    }
+  ],
+  "inventory": [
+    {
+      "inventoryId": "demo-inv-01",
+      "instanceId": "machine",
+      "architecture": "arm64",
+      "channel": "beta",
+      "observedAt": "2026-11-21T08:00:00Z",
+      "coverage": "complete",
+      "version": "2.0.0.0",
+      "publisher": "Linden Studio",
+      "product": "Pebble Reader"
+    }
+  ],
+  "detections": [
+    {
+      "scanId": "demo-scan-01",
+      "instanceId": "machine",
+      "architecture": "arm64",
+      "channel": "beta",
+      "observedAt": "2026-11-21T08:05:00Z",
+      "checkId": "DEMO-001",
+      "coverage": "complete",
+      "status": "Fixed",
+      "publisher": "Linden Studio",
+      "product": "Pebble Reader"
+    }
+  ],
+  "catalogue": {
+    "id": "DEMO-001",
+    "product": "Pebble Reader",
+    "channel": "beta",
+    "architecture": "arm64",
+    "firstFix": {
+      "id": "DEMO-FIX-001",
+      "releasedAt": "2026-11-01T10:00:00Z",
+      "fixedVersion": "2.0.0.0"
+    },
+    "currentFix": {
+      "id": "DEMO-FIX-002",
+      "releasedAt": "2026-11-19T10:00:00Z",
+      "fixedVersion": "2.1.0.0",
+      "supersedes": "DEMO-FIX-001"
+    },
+    "publisher": "Linden Studio"
+  }
+}
