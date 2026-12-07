@@ -2,7 +2,9 @@
 [CmdletBinding(DefaultParameterSetName = 'File')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'File')][string] $FixturePath,
-    [Parameter(Mandatory, ParameterSetName = 'Json')][string] $FixtureJson
+    [Parameter(Mandatory, ParameterSetName = 'Json')][string] $FixtureJson,
+    [Parameter(Mandatory, ParameterSetName = 'Pilot')][string] $SourcePath,
+    [Parameter(Mandatory, ParameterSetName = 'Pilot')][string] $ProfilePath
 )
 
 Set-StrictMode -Version Latest
@@ -50,7 +52,13 @@ function Assert-UniqueJsonProperties([System.Text.Json.JsonElement] $Node) {
 
 $maximum = 256KB
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
-if ($PSCmdlet.ParameterSetName -eq 'Json') {
+$pilot = $PSCmdlet.ParameterSetName -eq 'Pilot'
+if ($pilot) {
+    $converted = & "$PSScriptRoot/ConvertTo-PatchEvidenceFixture.ps1" -SourcePath $SourcePath -ProfilePath $ProfilePath |
+        ConvertFrom-Json -AsHashtable -DateKind String
+    $FixtureJson = ConvertTo-Json -InputObject $converted.fixture -Depth 12 -Compress
+}
+if ($pilot -or $PSCmdlet.ParameterSetName -eq 'Json') {
     if ($utf8.GetByteCount($FixtureJson) -gt $maximum) { throw 'Fixture exceeds the 256 KiB limit.' }
     $bytes = $utf8.GetBytes($FixtureJson)
     $count = $bytes.Length
@@ -88,16 +96,19 @@ try { Assert-UniqueJsonProperties $document.RootElement } finally { $document.Di
 $inputData = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -Depth 16 -NoEnumerate
 
 Assert-Shape $inputData @('schema', 'asOf', 'advisory', 'devices')
-if ($inputData.schema -isnot [string] -or $inputData.schema -cne 'pcst-synthetic-patch-evidence-v1') {
+$expectedSchema = if ($pilot) { 'pcst-synthetic-pilot-evidence-v1' } else { 'pcst-synthetic-patch-evidence-v1' }
+if ($inputData.schema -isnot [string] -or $inputData.schema -cne $expectedSchema) {
     throw 'Only the synthetic prototype schema is supported.'
 }
 $asOf = Read-Utc $inputData.asOf
 $earliestFresh = $asOf.AddDays(-7)
 $advisory = $inputData.advisory
-Assert-Shape $advisory @('id', 'product', 'channel', 'releasedAt', 'fixedVersion')
+$advisoryFields = @('id', 'product', 'channel', 'releasedAt', 'fixedVersion')
+if ($pilot) { $advisoryFields += 'publisher','architecture' }
+Assert-Shape $advisory $advisoryFields
 if ($advisory.id -isnot [string] -or $advisory.id -cnotmatch '\ADEMO-00[1-8]\z' -or
-    $advisory.product -isnot [string] -or $advisory.product -cne 'Demo Browser' -or
-    $advisory.channel -isnot [string] -or $advisory.channel -cne 'stable') {
+    (-not $pilot -and ($advisory.product -isnot [string] -or $advisory.product -cne 'Demo Browser' -or
+    $advisory.channel -isnot [string] -or $advisory.channel -cne 'stable'))) {
     throw 'This prototype covers one synthetic high-risk advisory and product channel.'
 }
 $releasedAt = Read-Utc $advisory.releasedAt
@@ -199,7 +210,7 @@ $devices = @(
     }
 )
 
-[ordered]@{
+$report = [ordered]@{
     schema = 'pcst-synthetic-patch-report-v1'
     fixtureSha256 = $inputHash
     asOf = $inputData.asOf
@@ -212,4 +223,11 @@ $devices = @(
         open = @($devices | Where-Object { $_.status -eq 'open' }).Count
     }
     devices = $devices
-} | ConvertTo-Json -Depth 12
+}
+if ($pilot) {
+    $report.schema = 'pcst-synthetic-pilot-report-v1'
+    $report.profileSha256 = $converted.profileSha256
+    $report.sourceSha256 = $converted.sourceSha256
+    $report.diagnostics = $converted.diagnostics
+}
+$report | ConvertTo-Json -Depth 12

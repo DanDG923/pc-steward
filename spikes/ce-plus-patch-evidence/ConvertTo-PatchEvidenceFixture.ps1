@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $SourcePath,
-    [switch] $IncludeHistoryMetadata
+    [switch] $IncludeHistoryMetadata,
+    [ValidateNotNullOrEmpty()][string] $ProfilePath
 )
 
 Set-StrictMode -Version Latest
@@ -90,18 +91,48 @@ function Add-Note([string] $Source, [string] $Reason, [string] $Subject) {
 $sourceFile = Read-SourceFile $SourcePath
 $data = $sourceFile.data
 Assert-Fields $data @('schema','asOf','scannerBatch','roster','inventory','detections','catalogue')
-Assert-Token $data.schema 'pcst-synthetic-sources-v1'
+$pilot = $PSBoundParameters.ContainsKey('ProfilePath')
+$identityFields = @()
+if ($pilot) {
+    if ($IncludeHistoryMetadata) { throw 'Pilot profiles support single snapshots only.' }
+    Assert-Token $data.schema 'pcst-synthetic-pilot-sources-v1'
+    $profileFile = Read-SourceFile $ProfilePath
+    $profile = $profileFile.data
+    Assert-Fields $profile @('publisher','product','architecture','channel')
+    foreach ($field in @('publisher','product')) {
+        Assert-Token $profile[$field] '[A-Za-z0-9][A-Za-z0-9 .-]{0,62}[A-Za-z0-9]|[A-Za-z0-9]'
+    }
+    Assert-Token $profile.architecture 'x64|x86|arm64'
+    Assert-Token $profile.channel 'stable|beta|dev|canary'
+    $identityFields = @('publisher','product')
+} else {
+    Assert-Token $data.schema 'pcst-synthetic-sources-v1'
+}
+function Assert-PilotIdentity($record) {
+    foreach ($field in @('publisher','product','architecture','channel')) {
+        if ($record[$field] -isnot [string] -or
+            -not [string]::Equals($record[$field], $profile[$field], [StringComparison]::Ordinal)) {
+            throw "Pilot identity mismatch: $field."
+        }
+    }
+}
 $asOf = Read-Time $data.asOf
 Assert-Fields $data.scannerBatch @('complete','includesFixed')
 if ($data.scannerBatch.complete -isnot [bool] -or $data.scannerBatch.includesFixed -isnot [bool]) {
     throw 'Scanner batch flags must be JSON Booleans.'
 }
 $c = $data.catalogue
-Assert-Fields $c @('id','product','channel','architecture','firstFix','currentFix')
+$catalogueFields = @('id','product','channel','architecture','firstFix','currentFix')
+if ($pilot) {
+    Assert-Fields $c ($catalogueFields + 'publisher')
+    Assert-PilotIdentity $c
+} else {
+    Assert-Fields $c $catalogueFields
+    Assert-Token $c.product 'Demo Browser'
+    Assert-Token $c.channel 'stable'
+    Assert-Token $c.architecture 'x64'
+}
 Assert-Token $c.id 'DEMO-00[1-8]'
-Assert-Token $c.product 'Demo Browser'
-Assert-Token $c.channel 'stable'
-Assert-Token $c.architecture 'x64'
 Assert-Fields $c.firstFix @('id','releasedAt','fixedVersion')
 Assert-Token $c.firstFix.id 'DEMO-FIX-[0-9]{3}'
 $firstTime = Read-Time $c.firstFix.releasedAt
@@ -146,10 +177,13 @@ foreach ($device in $data.roster) {
     Assert-Array $device.instances 1 10
     $instances = [Collections.Generic.List[object]]::new()
     foreach ($instance in $device.instances) {
-        Assert-Fields $instance @('id','architecture','channel')
+        Assert-Fields $instance (@('id','architecture','channel') + $identityFields)
         Assert-Token $instance.id 'machine|user-demo-[0-9]{2}'
-        Assert-Token $instance.architecture 'x64'
-        Assert-Token $instance.channel 'stable'
+        if ($pilot) { Assert-PilotIdentity $instance }
+        else {
+            Assert-Token $instance.architecture 'x64'
+            Assert-Token $instance.channel 'stable'
+        }
         $target = [ordered]@{ id = $instance.id; inventory = $null; scanner = $null }
         if ($IncludeHistoryMetadata) {
             $historyScope.Add("$($device.id)/$($instance.id)/$($device.scanId)/$($device.inventoryId)/$($instance.architecture)/$($instance.channel)")
@@ -169,14 +203,14 @@ foreach ($source in @('inventory','detections')) {
     $seen = New-KeySet
     foreach ($row in $data[$source]) {
         if ($source -ceq 'inventory') {
-            Assert-Fields $row @('inventoryId','instanceId','architecture','channel','observedAt','coverage','version')
+            Assert-Fields $row (@('inventoryId','instanceId','architecture','channel','observedAt','coverage','version') + $identityFields)
             Assert-Token $row.inventoryId 'demo-inv-[0-9]{2}'
             if ($null -ne $row.version) { $null = Read-Version $row.version }
             $alias = $row.inventoryId
             $map = $inventoryMap
             $aliases = $invAliases
         } else {
-            Assert-Fields $row @('scanId','instanceId','architecture','channel','observedAt','coverage','checkId','status')
+            Assert-Fields $row (@('scanId','instanceId','architecture','channel','observedAt','coverage','checkId','status') + $identityFields)
             Assert-Token $row.scanId 'demo-scan-[0-9]{2}'
             Assert-Token $row.checkId 'DEMO-[0-9]{3}'
             Assert-Token $row.status 'Fixed|Active|New|ReOpened'
@@ -184,6 +218,7 @@ foreach ($source in @('inventory','detections')) {
             $map = $detectionMap
             $aliases = $scanAliases
         }
+        if ($pilot) { Assert-PilotIdentity $row }
         Assert-Token $row.instanceId 'machine|user-demo-[0-9]{2}'
         Assert-Token $row.architecture 'x64|x86|arm64'
         Assert-Token $row.channel 'stable|beta|dev|canary'
@@ -244,6 +279,12 @@ $output = [ordered]@{
     }
     currentFix = $effectiveFix
     diagnostics = $notes
+}
+if ($pilot) {
+    $output.fixture.schema = 'pcst-synthetic-pilot-evidence-v1'
+    $output.fixture.advisory.publisher = $c.publisher
+    $output.fixture.advisory.architecture = $c.architecture
+    $output.profileSha256 = $profileFile.sha256
 }
 if ($IncludeHistoryMetadata) {
     $output.history = [ordered]@{
