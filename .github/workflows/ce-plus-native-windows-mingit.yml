@@ -75,12 +75,38 @@ jobs:
           $mixedLauncher = Observe-Image (Join-Path $oldRoot 'cmd/git.exe')
           $mixedCore = Observe-Image (Join-Path $oldRoot 'mingw64/bin/git.exe')
           if ($mixedLauncher.Sha -cne $new.launcher -or $mixedLauncher.Version -cne $new.version -or
-              $mixedCore.Sha -cne $old.core -or $mixedCore.Version -cne $old.version) {
+              $mixedCore.Sha -cne $old.core -or $mixedCore.Version -cne $old.version -or
+              $mixedLauncher.Machine -ne 0x8664 -or $mixedCore.Machine -ne 0x8664) {
             throw 'Expected new launcher and independently visible old core in the same root'
           }
+          # File receipt only. Never insert a scanner result or an absolute runner path.
+          $receipt = [ordered]@{
+            schema = 'pcst-native-file-lab-v1'
+            scope = 'isolated-public-release-fixture-only'
+            scenario = 'new-launcher-old-core'
+            product = 'Git for Windows MinGit'
+            architecture = 'x64'
+            observedAtUtc = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            scannerEvidence = 'not-collected'
+            components = @(
+              [ordered]@{
+                role = 'launcher'; fixturePath = 'cmd/git.exe'; fileVersion = $mixedLauncher.Version
+                sha256 = $mixedLauncher.Sha; verifiedArchiveSha256 = $new.archive
+              },
+              [ordered]@{
+                role = 'core'; fixturePath = 'mingw64/bin/git.exe'; fileVersion = $mixedCore.Version
+                sha256 = $mixedCore.Sha; verifiedArchiveSha256 = $old.archive
+              }
+            )
+          }
+          $receiptJson = ConvertTo-Json -InputObject $receipt -Depth 5 -Compress
           @(
             '### Native Windows MinGit evidence proof'
             'Both official archives matched pinned SHA-256. Native Windows file versions, path-specific hashes and PE architecture matched all four images.'
             'Replacing only the launcher left the earlier core visible in the same root.'
             'No package executable was run. This is sample file evidence, not scanner closure or CE+ readiness.'
+            ''
+            '```json'
+            $receiptJson
+            '```'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
