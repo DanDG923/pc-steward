@@ -32,6 +32,20 @@ try {
     Write-Json 'manifest.json' $manifest
     Assert-Case 'Clean package' READY 0
     Assert-Case 'Wrong requested scope' BLOCKED 1 'scope-02'
+    $manifest.scopeId = 'scope-03'
+    Write-Json 'manifest.json' $manifest
+    Assert-Case 'Different manifest scope' BLOCKED 1
+    $manifest.scopeId = 'scope-01'
+
+    $scannerPath = Join-Path $root.FullName 'scanner.json'
+    $scanner = [IO.File]::ReadAllText($scannerPath) | ConvertFrom-Json -AsHashtable -DateKind String
+    foreach ($sourceScope in @('scope-04','scope-01')) {
+        $scanner.scopeId = $sourceScope
+        Write-Json 'scanner.json' $scanner
+        $sources[2].sha256 = (Get-FileHash $scannerPath).Hash.ToLowerInvariant()
+        Write-Json 'manifest.json' $manifest
+        if ($sourceScope -eq 'scope-04') { Assert-Case 'Different scanner scope with matching digest' BLOCKED 1 }
+    }
     Write-Json 'second-manifest.json' $manifest
     Assert-Case 'Extra manifest' BLOCKED 1
     [IO.File]::Delete((Join-Path $root.FullName 'second-manifest.json'))

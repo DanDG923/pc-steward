@@ -56,12 +56,12 @@ try {
     $roles = @('roster','inventory','scanner','vendor')
     $files = @('manifest.json') + @($roles | ForEach-Object { "$_.json" })
     foreach ($entry in $root.EnumerateFileSystemInfos()) {
-        if ($entry.Name -cnotin $files) { throw "Unexpected package entry: $($entry.Name)" }
+        if ([Array]::IndexOf($files, $entry.Name) -lt 0) { throw "Unexpected package entry: $($entry.Name)" }
     }
     $manifest = Read-PackageFile 'manifest.json' ''
     Assert-Fields $manifest @('schema','scopeId','windowStart','windowEnd','requiredRoles','sources')
-    if ($manifest.schema -isnot [string] -or $manifest.schema -cne 'pcst-synthetic-intake-v1' -or $ScopeId -cnotmatch '\Ascope-[0-9]{2}\z' -or
-        $manifest.scopeId -isnot [string] -or $manifest.scopeId -cne $ScopeId) { throw 'Invalid schema or scope.' }
+    if ($manifest.schema -isnot [string] -or -not [string]::Equals($manifest.schema, 'pcst-synthetic-intake-v1', [StringComparison]::Ordinal) -or $ScopeId -cnotmatch '\Ascope-[0-9]{2}\z' -or
+        $manifest.scopeId -isnot [string] -or -not [string]::Equals($manifest.scopeId, $ScopeId, [StringComparison]::Ordinal)) { throw 'Invalid schema or scope.' }
     $start = Read-Time $manifest.windowStart
     $end = Read-Time $manifest.windowEnd
     if ($start -gt $end) { throw 'Reversed observation window.' }
@@ -70,18 +70,18 @@ try {
     }
     $gaps = [Collections.Generic.List[string]]::new()
     foreach ($role in $roles) {
-        if ($role -cnotin $manifest.requiredRoles) { throw "Missing required role: $role" }
-        $matchesForRole = @($manifest.sources | Where-Object { $_.role -ceq $role })
+        if ([Array]::IndexOf($manifest.requiredRoles, $role) -lt 0) { throw "Missing required role: $role" }
+        $matchesForRole = @($manifest.sources | Where-Object { $_.role -is [string] -and [string]::Equals($_.role, $role, [StringComparison]::Ordinal) })
         if ($matchesForRole.Count -ne 1) { throw "Expected one manifest entry for $role." }
         $source = $matchesForRole[0]
         Assert-Fields $source @('role','file','sha256','expectedCount','coverage','knownGaps')
-        if ($source.role -isnot [string] -or $source.file -isnot [string] -or $source.file -cne "$role.json" -or
+        if ($source.role -isnot [string] -or $source.file -isnot [string] -or -not [string]::Equals($source.file, "$role.json", [StringComparison]::Ordinal) -or
             $source.sha256 -isnot [string] -or $source.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw "Invalid binding: $role" }
         $data = Read-PackageFile "$role.json" $source.sha256
         Assert-Fields $data @('role','scopeId','observedAt','rows')
         $time = Read-Time $data.observedAt
-        if ($data.role -isnot [string] -or $data.role -cne $role -or $data.scopeId -isnot [string] -or
-            $data.scopeId -cne $ScopeId -or $time -lt $start -or $time -gt $end) { throw "Source identity or window mismatch: $role" }
+        if ($data.role -isnot [string] -or -not [string]::Equals($data.role, $role, [StringComparison]::Ordinal) -or $data.scopeId -isnot [string] -or
+            -not [string]::Equals($data.scopeId, $ScopeId, [StringComparison]::Ordinal) -or $time -lt $start -or $time -gt $end) { throw "Source identity or window mismatch: $role" }
         if ($data.rows -isnot [array] -or $source.expectedCount -isnot [long] -or
             $source.expectedCount -ne $data.rows.Count) { throw "Row count mismatch: $role" }
         if ($role -ceq 'roster') {
