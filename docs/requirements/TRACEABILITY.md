@@ -1,3 +1,13 @@
+# AI check for outdated apps, first slice (2026-12-08)
+
+`FR-AIV-01` to `FR-AIV-09`, ADR-038 (Proposed), proposed ADR-028 addendum A3; [brief](V3_AI_VERSION_LOOKUP.md), which maps each requirement to its code and tests.
+
+- `AiVersionLookupTests` covers source URLs, redirects, public addresses, page reduction, excerpts, the request body, answer reading, decisions in code, model choice, the run cap, eligibility and the shadow score.
+- `AiVersionPromptInjectionTests` covers 20 pages aimed at AI, fake versions in hidden elements, JSON break-outs, 13 rule-breaking model answers and installer-supplied names.
+- `AnthropicMessagesTests` covers the request body and the strict reading of Anthropic replies.
+- `AiVersionLookupApplicationTests` covers the workflow, the page fetcher and the Claude client against fakes.
+- `AiVersionLookupBoundaryTests` checks the fetcher and client settings and that only the check names its findings and ports; `SelfUpdateBoundaryTests.OnlyTheTwoGitHubClientsUseTheNetwork` allows exactly those two new network files.
+
 # One-command release script (2026-12-04)
 
 `FR-UPD-04`, `FR-UPD-15`, `TM-19`, ADR-032 revision 2 §12; [usage](../release/RELEASING.md).

@@ -9,7 +9,10 @@ namespace PCSteward.Domain;
 /// </summary>
 public enum AdvisoryAiProviderId
 {
-    OpenAI = 1
+    OpenAI = 1,
+
+    /// <summary>ADR-028 addendum A3 (proposed with ADR-038; owner choice 2026-12-08): Anthropic's Messages API.</summary>
+    Anthropic = 2
 }
 
 /// <summary>
@@ -55,7 +58,10 @@ public sealed record AdvisoryAiProvider(
     public const string Method = "POST";
 }
 
-/// <summary>ADR-028 addendum A1: the provider registry. Only OpenAI exists in this build (ADR-028 D2).</summary>
+/// <summary>
+/// ADR-028 addendum A1: the provider registry. OpenAI (ADR-028 D2) and, under addendum A3 (proposed with ADR-038), Anthropic. A
+/// provider being registered offers nothing by itself: only a model in <see cref="AdvisoryAiModelProfiles.Reviewed"/> can be used.
+/// </summary>
 public static class AdvisoryAiProviders
 {
     public static AdvisoryAiProvider OpenAI { get; } = new(
@@ -70,7 +76,23 @@ public static class AdvisoryAiProviders
         new Uri("https://developers.openai.com/api/docs/guides/your-data", UriKind.Absolute),
         new Uri("https://developers.openai.com/api/docs/pricing", UriKind.Absolute));
 
-    public static IReadOnlyList<AdvisoryAiProvider> All { get; } = [OpenAI];
+    /// <summary>
+    /// ADR-028 addendum A3: Anthropic's one fixed route. The key goes in <c>x-api-key</c>; the one fixed extra header is the API
+    /// version. No beta header, organisation, workspace or user-profile header is ever sent.
+    /// </summary>
+    public static AdvisoryAiProvider Anthropic { get; } = new(
+        AdvisoryAiProviderId.Anthropic,
+        "Anthropic",
+        new Uri("https://api.anthropic.com/v1/messages", UriKind.Absolute),
+        "PCSteward/Anthropic/ApiKey.v1",
+        "x-api-key",
+        "[your key, never shown]",
+        [new("anthropic-version", AnthropicMessagesWireFormat.ApiVersion)],
+        AnthropicMessagesWireFormat.Instance,
+        new Uri("https://platform.claude.com/docs/en/manage-claude/api-and-data-retention", UriKind.Absolute),
+        new Uri("https://platform.claude.com/docs/en/about-claude/pricing", UriKind.Absolute));
+
+    public static IReadOnlyList<AdvisoryAiProvider> All { get; } = [OpenAI, Anthropic];
 
     public static AdvisoryAiProvider? Find(AdvisoryAiProviderId id) => All.FirstOrDefault(provider => provider.Id == id);
 }
