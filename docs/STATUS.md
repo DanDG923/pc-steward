@@ -1,3 +1,7 @@
+**V3: optional scanner report import (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-08`. Second review item 3.
+- **What:** the owner can import a Nessus or Greenbone XML export. PC Steward reads it safely on the PC and lists high or critical findings it shows no waiting update for, and waiting updates the scanner missed. While a report is imported, its scanner, name and date replace the "not checked against a vulnerability scan" notice. Findings never change a check.
+- **Limits:** matching is by app-name words and KB numbers, so it is a guide; tested with hand-written samples of both formats, not real exports.
+
 **V3: Windows updates installed check (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-07`. Owner spec of 2026-12-08.
 - **What:** a 16th check reads Windows Update's own last search (local store only, hidden updates included), its history and its deferral and update-server policy. A Windows update published more than 14 days ago and not installed fails. Paused updates, a last search older than 3 days, a deferral or managed server, undated or in-window updates, or no monthly update installed within 45 days are Confirm, never Pass.
 - **Limits:** built and unit-tested on Linux only; the Windows Update reader runs for the first time on Windows CI and the owner's PC. Quality updates in the history are recognised by title.

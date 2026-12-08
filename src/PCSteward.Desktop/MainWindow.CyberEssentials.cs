@@ -19,6 +19,11 @@ public sealed partial class MainWindow
     private readonly Func<CancellationToken, Task<IReadOnlyList<CeOutstandingUpdate>>>? ceUpdateClock;
     private IReadOnlyList<CeOutstandingUpdate>? ceOutstandingUpdates;
     private IReadOnlyList<CeInstalledApp>? ceInstalledApps;
+    private IReadOnlyList<CeWindowsPendingUpdate>? ceWindowsPending;
+
+    // FR-CE-08: an imported scanner report, compared with the latest check. Kept in memory for this session only.
+    private CeScanReport? ceScanReport;
+    private CeScanReconciliation? ceScan;
     private CeReadinessPresentation? ceReadiness;
     private DateTimeOffset? ceCheckedAt;
     private bool ceChecking;
@@ -49,7 +54,10 @@ public sealed partial class MainWindow
         check.Click += async (_, _) => await RunCyberEssentialsCheckAsync();
         panel.Children.Add(StewardVisuals.PageHeader(CeReadinessPresenter.Title, CeReadinessPresenter.PageDescription, action: check));
         panel.Children.Add(StewardVisuals.InformationBanner("A self-check, not a certificate", CeReadinessPresenter.Disclaimer, "neutral"));
-        panel.Children.Add(StewardVisuals.InformationBanner(CeReadinessPresenter.CoverageDisclaimerTitle, CeReadinessPresenter.CoverageDisclaimer, "attention"));
+        // Second review item 3: never closable; replaced by the imported report's name, scanner and date while one is imported.
+        panel.Children.Add(ceScan is { } compared
+            ? StewardVisuals.InformationBanner("Compared with a vulnerability scan", compared.SourceLine(CultureInfo.CurrentCulture), "neutral")
+            : StewardVisuals.InformationBanner(CeReadinessPresenter.CoverageDisclaimerTitle, CeReadinessPresenter.CoverageDisclaimer, "attention"));
 
         if (ceDeviceFacts is null)
         {
@@ -104,6 +112,12 @@ public sealed partial class MainWindow
                     AddCyberEssentialsPatchClock(panel, waiting, clockAt);
             }
 
+            if (ceScan is { } scan) AddCyberEssentialsScanComparison(panel, scan);
+            Button import = StewardVisuals.ActionButton(CeScanReportParser.ImportLabel, CeScanReportParser.ImportHelp);
+            import.IsEnabled = !ceFixing && !ceChecking;
+            import.Click += async (_, _) => await ImportCyberEssentialsScanAsync(import);
+            panel.Children.Add(import);
+
             Button export = StewardVisuals.ActionButton(CeEvidenceReportBuilder.ExportLabel, CeEvidenceReportBuilder.ExportHelp);
             export.IsEnabled = !ceFixing && !ceChecking && ceResults is not null && ceCheckedAt is not null;
             export.Click += async (_, _) => await ExportCyberEssentialsEvidenceAsync(export);
@@ -156,6 +170,8 @@ public sealed partial class MainWindow
             ceInstalledApps = CyberEssentialsInstalledApps();
             facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = ceInstalledApps };
             ceWindows = facts.Windows;
+            ceWindowsPending = facts.WindowsPatches?.Pending;
+            if (ceScanReport is { } imported) ceScan = CeScanReconciler.Reconcile(imported, ceOutstandingUpdates, ceInstalledApps, ceWindowsPending);
             ceResults = CeReadinessRules.Evaluate(facts, now);
             ceReadiness = CeReadinessPresenter.Build(ceResults);
             ceCheckedAt = now;
@@ -261,7 +277,7 @@ public sealed partial class MainWindow
         }
 
         CeEvidenceReport report = CeEvidenceReportBuilder.Build(
-            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps),
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan),
             CultureInfo.CurrentCulture, TimeZoneInfo.Local);
         FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
         picker.FileTypeChoices.Add("Web page", [".html"]);
@@ -291,6 +307,68 @@ public sealed partial class MainWindow
             Content = saved ? $"Saved as {file.Name}. Open it in a browser to read or print it." : "PC Steward couldn't write the file. Try another folder.",
             CloseButtonText = "Close"
         }.ShowAsync();
+    }
+
+    /// <summary>
+    /// FR-CE-08: the owner picks a Nessus or Greenbone export; it is read on this PC as untrusted data and compared with the latest
+    /// check. Findings are evidence to review: they never change a check's result.
+    /// </summary>
+    private async Task ImportCyberEssentialsScanAsync(Button invoker)
+    {
+        FileOpenPicker picker = new();
+        picker.FileTypeFilter.Add(".nessus");
+        picker.FileTypeFilter.Add(".xml");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        StorageFile? file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            invoker.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        string? problem = null;
+        try
+        {
+            if ((await file.GetBasicPropertiesAsync()).Size > (ulong)CeScanReportParser.MaximumBytes) problem = "The file is larger than 64 MB.";
+            else if (CeScanReportParser.TryParse(await FileIO.ReadTextAsync(file), file.Name, Environment.MachineName, out CeScanReport? report, out CeScanImportError error) && report is not null)
+            {
+                ceScanReport = report;
+                ceScan = CeScanReconciler.Reconcile(report, ceOutstandingUpdates, ceInstalledApps, ceWindowsPending);
+            }
+            else problem = error switch
+            {
+                CeScanImportError.UnknownFormat => "PC Steward reads Nessus (.nessus) and Greenbone XML reports only.",
+                CeScanImportError.NoFindings => "The report has no findings PC Steward can read.",
+                CeScanImportError.TooLarge => "The file is larger than 64 MB.",
+                _ => "The file isn't a readable XML report."
+            };
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            problem = "PC Steward couldn't read the file.";
+        }
+
+        if (problem is not null)
+            await new ContentDialog { XamlRoot = Content.XamlRoot, Title = "Report not imported", Content = problem, CloseButtonText = "Close" }.ShowAsync();
+        else AnnounceCompletion(OperationAnnouncements.Completed("Scanner report imported"), "ce-scan-imported");
+        if (navigation.Current == ShellPage.CyberEssentials) Render();
+    }
+
+    /// <summary>FR-CE-08: what the imported scan found that PC Steward doesn't show, and the reverse.</summary>
+    private void AddCyberEssentialsScanComparison(StackPanel panel, CeScanReconciliation scan)
+    {
+        panel.Children.Add(StewardVisuals.SectionHeading("Compared with a vulnerability scan"));
+        panel.Children.Add(PageCopy(scan.Headline));
+        List<FrameworkElement> rows = [];
+        foreach (CeScanMatch match in scan.ScannerOnly.Take(50))
+        {
+            string label = CeScanText.SeverityLabel(match.Finding.Severity);
+            rows.Add(StewardVisuals.RowCard("\uE7BA", match.Finding.Title, CeScanText.Detail(match), StewardVisuals.Badge(label, "\uE7BA", "attention", $"{match.Finding.Title}: {label}"), "attention"));
+        }
+        foreach (string item in scan.PcStewardOnly.Take(50))
+            rows.Add(StewardVisuals.RowCard("\uE895", item, "PC Steward shows this; the scanner didn't report it."));
+        if (rows.Count != 0) panel.Children.Add(StewardVisuals.ListCard(rows));
+        panel.Children.Add(PageCopy(CeScanText.Summary(scan)));
     }
 
     /// <summary>

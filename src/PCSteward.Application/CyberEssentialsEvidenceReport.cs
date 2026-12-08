@@ -17,7 +17,8 @@ public sealed record CeEvidenceInput(
     IReadOnlyList<CeCheckResult> Results,
     IReadOnlyList<CeOutstandingUpdate>? OutstandingUpdates,
     IReadOnlyList<CeFixLogEntry> Fixes,
-    IReadOnlyList<CeInstalledApp>? InstalledApps = null);
+    IReadOnlyList<CeInstalledApp>? InstalledApps = null,
+    CeScanReconciliation? Scan = null);
 
 /// <summary>The finished report: a suggested file name and one self-contained HTML document.</summary>
 public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
@@ -91,7 +92,10 @@ public static class CeEvidenceReportBuilder
 
         html.Append("<h1>Cyber Essentials self-check</h1>\n");
         html.Append("<p class=\"lead\">").Append(E(CeReadinessPresenter.Disclaimer)).Append("</p>\n");
-        html.Append("<p class=\"lead\"><strong>").Append(E(CeReadinessPresenter.CoverageDisclaimerTitle)).Append(".</strong> ").Append(E(CeReadinessPresenter.CoverageDisclaimer)).Append("</p>\n");
+        if (input.Scan is { } compared)
+            html.Append("<p class=\"lead\"><strong>Compared with a vulnerability scan.</strong> ").Append(E(compared.SourceLine(culture))).Append("</p>\n");
+        else
+            html.Append("<p class=\"lead\"><strong>").Append(E(CeReadinessPresenter.CoverageDisclaimerTitle)).Append(".</strong> ").Append(E(CeReadinessPresenter.CoverageDisclaimer)).Append("</p>\n");
         html.Append("<table class=\"facts\">\n");
         Fact(html, "Device", input.DeviceName);
         Fact(html, "Windows", WindowsText(input.Windows));
@@ -120,6 +124,7 @@ public static class CeEvidenceReportBuilder
             }
         }
 
+        AppendScan(html, input);
         AppendFixes(html, input, culture, zone);
         AppendConfirmations(html, input.Results);
 
@@ -172,6 +177,28 @@ public static class CeEvidenceReportBuilder
         html.Append("<p>No update source knows these apps, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n<ul>\n");
         foreach (string name in untracked) html.Append("<li>").Append(E(name)).Append("</li>\n");
         html.Append("</ul>\n");
+    }
+
+    /// <summary>FR-CE-08: the comparison with an imported scanner report, when there is one.</summary>
+    private static void AppendScan(StringBuilder html, CeEvidenceInput input)
+    {
+        if (input.Scan is not { } scan) return;
+        html.Append("<h2>Compared with a vulnerability scan</h2>\n<p>").Append(E(scan.Headline)).Append("</p>\n");
+        if (scan.ScannerOnly.Count != 0)
+        {
+            html.Append("<table class=\"checks\">\n<thead><tr><th>Scanner finding</th><th>Severity</th><th>Detail</th></tr></thead>\n<tbody>\n");
+            foreach (CeScanMatch match in scan.ScannerOnly)
+                html.Append("<tr class=\"fail\"><td>").Append(E(match.Finding.Title)).Append("</td><td>").Append(E(CeScanText.SeverityLabel(match.Finding.Severity)))
+                    .Append("</td><td>").Append(E(CeScanText.Detail(match))).Append("</td></tr>\n");
+            html.Append("</tbody>\n</table>\n");
+        }
+        if (scan.PcStewardOnly.Count != 0)
+        {
+            html.Append("<p>Waiting updates the scanner didn't report:</p>\n<ul>\n");
+            foreach (string item in scan.PcStewardOnly) html.Append("<li>").Append(E(item)).Append("</li>\n");
+            html.Append("</ul>\n");
+        }
+        html.Append("<p>").Append(E(CeScanText.Summary(scan))).Append("</p>\n");
     }
 
     private static void AppendFixes(StringBuilder html, CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)

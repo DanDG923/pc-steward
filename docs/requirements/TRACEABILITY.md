@@ -1,3 +1,9 @@
+# V3: optional scanner report import (2026-12-08)
+
+`FR-CE-08`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CeScannerImportTests` (Nessus and Greenbone samples read for this PC's host; DTD/external entity, non-XML, unknown and empty reports refused; scanner-only, matched and PC-Steward-only lines; the report carries the comparison instead of the disclaimer and encodes scanner text).
+
 # V3: Windows updates installed (2026-12-08)
 
 `FR-CE-07`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
