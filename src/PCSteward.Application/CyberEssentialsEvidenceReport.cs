@@ -51,6 +51,7 @@ public static class CeEvidenceReportBuilder
         CeCheckId.UnlockLockout => "Device unlocking is protected against guessing: locked after no more than 10 attempts, or throttled.",
         CeCheckId.WindowsSupported => "The operating system is licensed and still gets security updates.",
         CeCheckId.WindowsAutomaticUpdates => "Updates are installed automatically where possible.",
+        CeCheckId.WindowsUpdatesInstalled => "Operating system updates rated critical or high risk, or with no rating, are installed within 14 days of release.",
         CeCheckId.AppUpdatesInstalled => "High and critical updates (and any without a stated severity) are installed within 14 days of release.",
         CeCheckId.UnsupportedSoftwareRemoved => "Software that no longer gets security updates is removed.",
         CeCheckId.DailyAccountNotAdministrator => "Administrator accounts are used only for administration, not for email and web browsing.",

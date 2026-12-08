@@ -34,6 +34,8 @@ public enum CeCheckId
     UnlockLockout,
     WindowsSupported,
     WindowsAutomaticUpdates,
+    /// <summary>FR-CE-07: Windows' own updates are installed (from Windows Update's last search).</summary>
+    WindowsUpdatesInstalled,
     AppUpdatesInstalled,
     UnsupportedSoftwareRemoved,
     DailyAccountNotAdministrator,
@@ -78,6 +80,22 @@ public enum CeReason
     AppUpdatesAgeUnknown,
     /// <summary>No updates waiting, but some apps have no update source (subjects: the apps). Confirm, never a pass.</summary>
     AppsWithoutUpdateSource,
+    /// <summary>FR-CE-07: Windows updates published more than 14 days ago are waiting (subjects: their titles).</summary>
+    WindowsUpdatesOverdue,
+    /// <summary>FR-CE-07: updates are paused (subjects: the end date) or turned off by policy (no subjects), so nothing new is offered.</summary>
+    WindowsUpdatesStopped,
+    /// <summary>FR-CE-07: Windows Update hasn't searched successfully within 3 days (subjects: the last date, or none).</summary>
+    WindowsUpdateSearchStale,
+    /// <summary>FR-CE-07: a deferral or managed-server policy (subjects: "deferred:N" or "server").</summary>
+    WindowsUpdatePolicyLimits,
+    /// <summary>FR-CE-07: Windows updates waiting whose publish date isn't known (subjects: their titles).</summary>
+    WindowsUpdatesAgeUnknown,
+    /// <summary>FR-CE-07: Windows updates waiting, all within 14 days of publishing (subjects: how many, fewest days left).</summary>
+    WindowsUpdatesWithinFourteenDays,
+    /// <summary>FR-CE-07: nothing waiting, but the last quality update is over 45 days old or unknown (subjects: its date, or none).</summary>
+    WindowsQualityUpdateOld,
+    /// <summary>FR-CE-07: nothing waiting, a fresh search and a recent quality update (subjects: last search date, last quality update date).</summary>
+    WindowsUpdatesCurrent,
     UnsupportedSoftwareFound,
     NoKnownUnsupportedSoftware,
     InstalledAppsNotScanned,
@@ -101,7 +119,7 @@ public sealed record CeCheckResult(CeCheckId Id, CeControl Control, CeCheckOutco
     {
         CeCheckId.FirewallOn or CeCheckId.FirewallBlocksInbound => CeControl.Firewalls,
         CeCheckId.AutoPlayOff or CeCheckId.BuiltInAccountsOff or CeCheckId.LocalAccountsNeeded or CeCheckId.UnlockLockout => CeControl.SecureConfiguration,
-        CeCheckId.WindowsSupported or CeCheckId.WindowsAutomaticUpdates or CeCheckId.AppUpdatesInstalled or CeCheckId.UnsupportedSoftwareRemoved => CeControl.SecurityUpdateManagement,
+        CeCheckId.WindowsSupported or CeCheckId.WindowsAutomaticUpdates or CeCheckId.WindowsUpdatesInstalled or CeCheckId.AppUpdatesInstalled or CeCheckId.UnsupportedSoftwareRemoved => CeControl.SecurityUpdateManagement,
         CeCheckId.DailyAccountNotAdministrator or CeCheckId.UacOn or CeCheckId.OnlineServicesMfa => CeControl.UserAccessControl,
         CeCheckId.MalwareProtectionOn or CeCheckId.WebProtectionOn => CeControl.MalwareProtection,
         _ => throw new ArgumentOutOfRangeException(nameof(id))
@@ -154,6 +172,8 @@ public sealed record CeDeviceFacts
     public int? LockoutThreshold { get; init; }
     public CeWindowsFacts? Windows { get; init; }
     public CeWindowsUpdateFacts? WindowsUpdate { get; init; }
+    /// <summary>FR-CE-07: Windows Update's own view of the patch level; null when it couldn't be read.</summary>
+    public CeWindowsPatchFacts? WindowsPatches { get; init; }
     /// <summary>FR-CE-04: app updates still waiting, with when each was first seen; null when update checks are off or haven't run.</summary>
     public IReadOnlyList<CeOutstandingUpdate>? OutstandingAppUpdates { get; init; }
     /// <summary>FR-CE-04: installed apps from the latest scan; null before the first scan.</summary>
@@ -238,6 +258,7 @@ public static class CeReadinessRules
             UnlockLockout(facts.LockoutThreshold),
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
+            WindowsUpdatesInstalled(facts.WindowsPatches, facts.WindowsUpdate, nowUtc),
             AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc),
             UnsupportedSoftwareRemoved(facts.InstalledApps, nowUtc),
             DailyAccountNotAdministrator(facts.UserAccess),
@@ -352,6 +373,41 @@ public static class CeReadinessRules
             return Result(id, CeCheckOutcome.Fail, CeReason.UpdatesPaused, [until.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)]);
         return Result(id, CeCheckOutcome.Pass, CeReason.AutomaticUpdatesOn);
     }
+
+    /// <summary>
+    /// FR-CE-07 (owner spec 2026-12-08): Windows' own updates. A waiting update (hidden ones included) published more than 14 days
+    /// ago fails. Otherwise the check passes only when updates aren't paused or off, Windows Update searched within 3 days, no
+    /// deferral or managed-server policy applies, nothing is waiting, and a quality update was installed within 45 days. Each other
+    /// case is Review (Confirm), naming why.
+    /// </summary>
+    internal static CeCheckResult WindowsUpdatesInstalled(CeWindowsPatchFacts? patches, CeWindowsUpdateFacts? settings, DateTimeOffset nowUtc)
+    {
+        const CeCheckId id = CeCheckId.WindowsUpdatesInstalled;
+        if (patches?.Pending is not { } pending) return Unknown(id);
+        TimeSpan window = CePatchClock.Window;
+        string[] overdue = [.. pending.Where(update => update.PublishedUtc is { } published && nowUtc - published > window)
+            .OrderBy(update => update.PublishedUtc).ThenBy(update => update.Title, StringComparer.Ordinal).Select(update => update.Title)];
+        if (overdue.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.WindowsUpdatesOverdue, overdue);
+        if (settings?.AutomaticUpdatesDisabledByPolicy == true) return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdatesStopped);
+        if (settings?.PausedUntilUtc is { } until && until > nowUtc) return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdatesStopped, [Day(until)]);
+        if (patches.LastSearchSuccessUtc is not { } searched || nowUtc - searched > CeWindowsPatchRules.SearchFreshFor)
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdateSearchStale, patches.LastSearchSuccessUtc is { } last ? [Day(last)] : []);
+        if (patches.Policies.Count != 0)
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdatePolicyLimits, [.. patches.Policies.Select(policy => policy.Kind == CeWindowsUpdatePolicyKind.ManagedUpdateServer
+                ? "server" : "deferred:" + Number(policy.Days ?? 0))]);
+        string[] unknown = [.. pending.Where(update => update.PublishedUtc is null).Select(update => update.Title).Order(StringComparer.Ordinal)];
+        if (unknown.Length != 0) return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdatesAgeUnknown, unknown);
+        if (pending.Count != 0)
+        {
+            int fewest = pending.Min(update => (int)Math.Floor((update.PublishedUtc!.Value + window - nowUtc).TotalDays));
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsUpdatesWithinFourteenDays, [Number(pending.Count), Number(Math.Max(fewest, 0))]);
+        }
+        if (patches.LastQualityUpdateUtc is not { } quality || nowUtc - quality > CeWindowsPatchRules.QualityUpdateFreshFor)
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsQualityUpdateOld, patches.LastQualityUpdateUtc is { } installed ? [Day(installed)] : []);
+        return Result(id, CeCheckOutcome.Pass, CeReason.WindowsUpdatesCurrent, [Day(searched), Day(quality)]);
+    }
+
+    private static string Day(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
     /// FR-CE-04: any update waiting longer than 14 days since its release (or since PC Steward first saw it) fails (subjects: the apps, oldest first).

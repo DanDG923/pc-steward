@@ -25,6 +25,7 @@ public sealed class CyberEssentialsReadinessTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
+        WindowsPatches = FreshPatches(),
         OutstandingAppUpdates = [],
         InstalledApps = [new("Microsoft Edge", "143.0.3650.66"), new("Microsoft Windows Desktop Runtime - 10.0.1 (x64)", "10.0.1")],
         UserAccess = new(false, 1, 5),
@@ -206,6 +207,56 @@ public sealed class CyberEssentialsReadinessTests
         DateTimeOffset at = update.ClockStartUtc.AddDays(daysAgo);
         Assert.AreEqual(state, CePatchClock.State(update, at));
         Assert.AreEqual(daysLeft, CePatchClock.DaysLeft(update, at));
+    }
+
+    private static CeWindowsPendingUpdate Pending(string title, DateTimeOffset? published, bool hidden) => new(title, published, hidden);
+
+    private static CeWindowsPatchFacts FreshPatches(params CeWindowsPendingUpdate[] pending) =>
+        new(Now.AddHours(-6), pending, Now.AddDays(-20), []);
+
+    [TestMethod]
+    [TestCategory("FR-CE-07")]
+    public void AWindowsUpdatePublishedTwentyDaysAgoIsOverdueOnTheFirstScan()
+    {
+        CeCheckResult result = Check(Ready with { WindowsPatches = FreshPatches(Pending("2026-11 Cumulative Update for Windows 11 Version 25H2 (KB5070000)", Now.AddDays(-20), false)) }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Fail, result.Outcome);
+        Assert.AreEqual(CeReason.WindowsUpdatesOverdue, result.Reason);
+        CeCheckResult hidden = Check(Ready with { WindowsPatches = FreshPatches(Pending("Hidden one", Now.AddDays(-15), true)) }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Fail, hidden.Outcome, "a hidden update still counts");
+        AssertSubjects(hidden, "Hidden one");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-07")]
+    public void PausedStaleOrPolicyLimitedWindowsUpdateCanNotPass()
+    {
+        Assert.AreEqual(CeCheckOutcome.Pass, Check(Ready with { WindowsPatches = FreshPatches() }, CeCheckId.WindowsUpdatesInstalled).Outcome);
+        Assert.AreEqual(CeReason.WindowsUpdatesStopped, Check(Ready with { WindowsPatches = FreshPatches(), WindowsUpdate = new(false, Now.AddDays(5)) }, CeCheckId.WindowsUpdatesInstalled).Reason);
+        Assert.AreEqual(CeReason.WindowsUpdatesStopped, Check(Ready with { WindowsPatches = FreshPatches(), WindowsUpdate = new(true, null) }, CeCheckId.WindowsUpdatesInstalled).Reason);
+        CeCheckResult stale = Check(Ready with { WindowsPatches = FreshPatches() with { LastSearchSuccessUtc = Now.AddDays(-4) } }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, stale.Outcome);
+        Assert.AreEqual(CeReason.WindowsUpdateSearchStale, stale.Reason);
+        Assert.AreEqual(CeReason.WindowsUpdateSearchStale, Check(Ready with { WindowsPatches = FreshPatches() with { LastSearchSuccessUtc = null } }, CeCheckId.WindowsUpdatesInstalled).Reason);
+        CeCheckResult managed = Check(Ready with { WindowsPatches = FreshPatches() with { Policies = [new(CeWindowsUpdatePolicyKind.QualityUpdatesDeferred, 7), new(CeWindowsUpdatePolicyKind.ManagedUpdateServer)] } }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeReason.WindowsUpdatePolicyLimits, managed.Reason);
+        AssertSubjects(managed, "deferred:7", "server");
+        Assert.AreEqual(CeReason.WindowsQualityUpdateOld, Check(Ready with { WindowsPatches = FreshPatches() with { LastQualityUpdateUtc = Now.AddDays(-46) } }, CeCheckId.WindowsUpdatesInstalled).Reason);
+        Assert.AreEqual(CeReason.WindowsQualityUpdateOld, Check(Ready with { WindowsPatches = FreshPatches() with { LastQualityUpdateUtc = null } }, CeCheckId.WindowsUpdatesInstalled).Reason);
+        Assert.AreEqual(CeCheckOutcome.Unknown, Check(Ready with { WindowsPatches = FreshPatches() with { Pending = null } }, CeCheckId.WindowsUpdatesInstalled).Outcome);
+        Assert.AreEqual(CeCheckOutcome.Unknown, Check(Ready with { WindowsPatches = null }, CeCheckId.WindowsUpdatesInstalled).Outcome);
+        Assert.AreEqual(CeCheckOutcome.Fail, Check(Ready with { WindowsPatches = FreshPatches(Pending("Old", Now.AddDays(-30), false)), WindowsUpdate = new(false, Now.AddDays(5)) }, CeCheckId.WindowsUpdatesInstalled).Outcome, "overdue fails even while paused");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-07")]
+    public void WaitingWindowsUpdatesAreForReviewAndNeverWithinFourteenDaysWithoutADate()
+    {
+        CeCheckResult inTime = Check(Ready with { WindowsPatches = FreshPatches(Pending("A", Now.AddDays(-3), false), Pending("B", Now.AddDays(-10), false)) }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeReason.WindowsUpdatesWithinFourteenDays, inTime.Reason);
+        AssertSubjects(inTime, "2", "4");
+        CeCheckResult unknown = Check(Ready with { WindowsPatches = FreshPatches(Pending("A", Now.AddDays(-3), false), Pending("Undated", null, false)) }, CeCheckId.WindowsUpdatesInstalled);
+        Assert.AreEqual(CeReason.WindowsUpdatesAgeUnknown, unknown.Reason);
+        AssertSubjects(unknown, "Undated");
     }
 
     [TestMethod]

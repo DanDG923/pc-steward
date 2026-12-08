@@ -13,8 +13,8 @@ namespace PCSteward.Readiness.Windows;
 /// FR-CE-01 (ADR-036): reads this PC's settings for the Cyber Essentials readiness check, unelevated and read only. Each group is
 /// read on its own; a group that throws or times out is left null and shows as "not read", never as a pass. It opens registry keys
 /// read-only, reads the Windows Firewall policy object's get-properties, runs two fixed WMI queries (Security Center products and
-/// local accounts) and reads the account lockout threshold. It never writes a setting, calls a WMI method, starts a process or
-/// uses the network.
+/// local accounts) and reads the account lockout threshold. FR-CE-07 adds Windows Update's own last search, history and policy
+/// (<see cref="WindowsUpdatePatchReader"/>). It never writes a setting, calls a WMI method, starts a process or uses the network.
 /// </summary>
 public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
 {
@@ -25,10 +25,13 @@ public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
     {
         // WMI and the firewall object are synchronous COM calls with no timeout of their own, so the read runs off the caller's
         // thread and is abandoned, not awaited, if it runs out of time.
+        // FR-CE-07: Windows Update's view is read alongside, on its own thread and with its own limit.
+        Task<CeWindowsPatchFacts?> patches = WindowsUpdatePatchReader.ReadAsync(cancellationToken);
         Task<CeDeviceFacts> read = Task.Run(Read, CancellationToken.None);
         Task finished = await Task.WhenAny(read, Task.Delay(ReadLimit, cancellationToken)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        return finished == read ? await read.ConfigureAwait(false) : new CeDeviceFacts();
+        CeDeviceFacts facts = finished == read ? await read.ConfigureAwait(false) : new CeDeviceFacts();
+        return facts with { WindowsPatches = await patches.ConfigureAwait(false) };
     }
 
     private static CeDeviceFacts Read()

@@ -27,6 +27,7 @@ public sealed class CyberEssentialsPresentationTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
+        WindowsPatches = new(Now.AddHours(-6), [], Now.AddDays(-20), []),
         OutstandingAppUpdates = [],
         InstalledApps = [],
         UserAccess = new(false, 1, 5),
@@ -120,6 +121,30 @@ public sealed class CyberEssentialsPresentationTests
         CeCheckRow late = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [fresh, old] }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
         Assert.AreEqual("Fix needed", late.OutcomeLabel);
         Assert.AreEqual("Waiting more than 14 days since release (or since PC Steward first saw it, where the release date isn't known): VLC media player.", late.Finding);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-07")]
+    [DataRow("2026-11 Cumulative Update for Windows 11 Version 25H2 for x64-based Systems (KB5070000) (26200.7171)", true)]
+    [DataRow("2025-06 Cumulative Update Preview for Windows 11 Version 24H2 for x64-based Systems (KB5060829)", true)]
+    [DataRow("2026-11 Cumulative Update Preview for Windows 11 Version 25H2", true)]
+    [DataRow("Security Update (KB5060842) (26100.4349)", true)]
+    [DataRow("2026-11 Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11 (KB5070001)", false)]
+    [DataRow("Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.421.1)", false)]
+    [DataRow("Windows Malicious Software Removal Tool x64 - v5.130 (KB890830)", false)]
+    [DataRow(null, false)]
+    public void OnlyMonthlyWindowsUpdatesCountAsQualityUpdates(string? title, bool expected) =>
+        Assert.AreEqual(expected, PCSteward.Readiness.Windows.WindowsUpdatePatchReader.IsQualityUpdateTitle(title), title);
+
+    [TestMethod]
+    [TestCategory("FR-CE-07")]
+    public void TheWindowsUpdatesCheckSaysWhyItCanNotPass()
+    {
+        CeCheckRow policy = CeReadinessPresenter.Row(new(CeCheckId.WindowsUpdatesInstalled, CeControl.SecurityUpdateManagement, CeCheckOutcome.Review, CeReason.WindowsUpdatePolicyLimits, ["deferred:7", "server"]));
+        Assert.AreEqual("Nothing published more than 14 days ago is waiting, but monthly updates are deferred by 7 days and updates come from an update server your organisation manages, so nothing waiting may only mean nothing offered yet. Confirm this PC is up to date.", policy.Finding);
+        CeCheckRow stale = CeReadinessPresenter.Row(new(CeCheckId.WindowsUpdatesInstalled, CeControl.SecurityUpdateManagement, CeCheckOutcome.Review, CeReason.WindowsUpdateSearchStale, ["2026-12-01"]));
+        StringAssert.StartsWith(stale.Finding, "Confirm: Windows Update has not checked recently.");
+        Assert.AreEqual("Windows updates are installed", stale.Title);
     }
 
     [TestMethod]

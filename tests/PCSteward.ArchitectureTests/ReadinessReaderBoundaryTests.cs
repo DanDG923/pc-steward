@@ -17,7 +17,7 @@ public sealed class ReadinessReaderBoundaryTests
     private const string Project = "PCSteward.Readiness.Windows";
     private static readonly string[] AllowedReferences = ["../PCSteward.Application/PCSteward.Application.csproj"];
     private static readonly string[] EntryPoints = ["NetUserModalsGet", "NetApiBufferFree"];
-    private static readonly string[] ProgIds = ["HNetCfg.FwPolicy2", "WbemScripting.SWbemLocator"];
+    private static readonly string[] ProgIds = ["HNetCfg.FwPolicy2", "WbemScripting.SWbemLocator", "Microsoft.Update.Session", "Microsoft.Update.AutoUpdate"];
     private static readonly string[] Queries =
     [
         "SELECT Name, SID, Disabled FROM Win32_UserAccount WHERE LocalAccount = TRUE",
@@ -50,7 +50,7 @@ public sealed class ReadinessReaderBoundaryTests
         Assert.AreEqual(2, Regex.Count(code, @"\[DllImport\("));
         CollectionAssert.AreEquivalent(ProgIds,
             Regex.Matches(code, @"ProgId\s*=\s*""([^""]+)""").Select(match => match.Groups[1].Value).ToArray());
-        Assert.AreEqual(2, Regex.Count(code, @"Type\.GetTypeFromProgID\("));
+        Assert.AreEqual(4, Regex.Count(code, @"Type\.GetTypeFromProgID\("));
         Assert.AreEqual(0, Regex.Count(code, @"Type\.GetTypeFromCLSID\("));
 
         // Late-bound firewall reads are get-properties only.
@@ -62,6 +62,16 @@ public sealed class ReadinessReaderBoundaryTests
         Assert.AreEqual(1, Regex.Count(code, @"\.ExecQuery\("));
         foreach (string query in Queries) StringAssert.Contains(code, query);
         StringAssert.Contains(code, "if (className is not (\"AntiVirusProduct\" or \"FirewallProduct\")) throw");
+
+        // FR-CE-07: Windows Update is only searched in its local store and its history read; nothing is installed, downloaded,
+        // hidden or searched online.
+        Assert.AreEqual(1, Regex.Count(code, @"\.CreateUpdateSearcher\("));
+        Assert.AreEqual(1, Regex.Count(code, @"\.Online\s*="));
+        StringAssert.Contains(code, "((dynamic)searcher!).Online = false;");
+        Assert.AreEqual(1, Regex.Count(code, @"\.Search\("));
+        Assert.AreEqual(1, Regex.Count(code, @"\.QueryHistory\("));
+        foreach (string forbidden in new[] { "CreateUpdateInstaller", "CreateUpdateDownloader", "AcceptEula", "IsHidden =", "DetectNow", "EnableService", "Install(", "Download(", "CopyToCache", "ShowSettingsDialog" })
+            Assert.IsFalse(code.Contains(forbidden, StringComparison.Ordinal), $"the Windows Update reader uses {forbidden}");
 
         // Registry keys are opened read-only.
         Assert.AreEqual(1, Regex.Count(code, @"\.OpenSubKey\("));

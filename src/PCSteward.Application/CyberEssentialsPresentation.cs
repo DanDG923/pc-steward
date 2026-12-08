@@ -114,6 +114,7 @@ public static class CeReadinessPresenter
         CeCheckId.UnlockLockout => "Sign-in locks after 10 wrong attempts or fewer",
         CeCheckId.WindowsSupported => "Windows still gets security updates",
         CeCheckId.WindowsAutomaticUpdates => "Windows updates install automatically",
+        CeCheckId.WindowsUpdatesInstalled => "Windows updates are installed",
         CeCheckId.AppUpdatesInstalled => "App updates are installed",
         CeCheckId.UnsupportedSoftwareRemoved => "No software its maker has stopped supporting",
         CeCheckId.DailyAccountNotAdministrator => "Your everyday account isn't an administrator",
@@ -179,6 +180,17 @@ public static class CeReadinessPresenter
             CeReason.AutomaticUpdatesOn => "Automatic updates aren't turned off or paused.",
             CeReason.AutomaticUpdatesDisabledByPolicy => "A policy on this PC turns automatic Windows updates off.",
             CeReason.UpdatesPaused => $"Windows updates are paused until {DateText(First())}.",
+            CeReason.WindowsUpdatesOverdue => $"Windows updates published more than 14 days ago aren't installed: {List(s)}.",
+            CeReason.WindowsUpdatesStopped when s.Count == 0 => "A policy turns Windows updates off, so Windows Update may not offer new ones. Confirm this PC is up to date.",
+            CeReason.WindowsUpdatesStopped => $"Windows updates are paused until {DateText(First())}, so new ones aren't offered. Confirm this PC is up to date.",
+            CeReason.WindowsUpdateSearchStale when s.Count == 0 => "Confirm: Windows Update has not checked recently. PC Steward couldn't find when it last checked for updates.",
+            CeReason.WindowsUpdateSearchStale => $"Confirm: Windows Update has not checked recently. It last checked for updates on {DateText(First())}.",
+            CeReason.WindowsUpdatePolicyLimits => $"Nothing published more than 14 days ago is waiting, but {List([.. s.Select(PolicyText)])}, so nothing waiting may only mean nothing offered yet. Confirm this PC is up to date.",
+            CeReason.WindowsUpdatesAgeUnknown => $"Windows updates are waiting and Windows Update doesn't say when they were published: {List(s)}. Confirm: age unknown.",
+            CeReason.WindowsUpdatesWithinFourteenDays => $"{Count(Int(First()), "Windows update is", "Windows updates are")} waiting, all within 14 days of being published. The next is due {DaysText(Int(Second()))}.",
+            CeReason.WindowsQualityUpdateOld when s.Count == 0 => "No Windows updates are waiting, but PC Steward couldn't find when the last monthly Windows update was installed. Confirm this PC is up to date.",
+            CeReason.WindowsQualityUpdateOld => $"No Windows updates are waiting, but the last monthly Windows update was installed on {DateText(First())}, more than 45 days ago. Confirm Windows Update is being offered updates.",
+            CeReason.WindowsUpdatesCurrent => $"No Windows updates are waiting. Windows Update last checked on {DateText(First())}, and the last monthly update was installed on {DateText(Second())}.",
             CeReason.NoAppUpdatesWaiting => "PC Steward's latest check found no app updates waiting.",
             CeReason.AppUpdatesWithinFourteenDays => $"{Count(Int(First()), "app update is", "app updates are")} waiting, all within 14 days. The next is due {DaysText(Int(Second()))}.",
             CeReason.AppUpdatesOverdue => $"Waiting more than 14 days since release (or since PC Steward first saw it, where the release date isn't known): {List(s)}.",
@@ -218,6 +230,8 @@ public static class CeReadinessPresenter
             CeCheckId.UnlockLockout => "Set the account lockout threshold to 10 or fewer (Local Security Policy > Account Lockout Policy). Windows Hello PINs are also throttled by the PC's security chip.",
             CeCheckId.WindowsSupported when result.Reason == CeReason.WindowsVersionNotKnown => "Check Microsoft's Windows lifecycle page for this version, or update to the latest Windows 11 version in Settings > Windows Update.",
             CeCheckId.WindowsSupported => "Install the latest Windows 11 version from Settings > Windows Update before support ends.",
+            CeCheckId.WindowsUpdatesInstalled when result.Reason == CeReason.WindowsUpdatePolicyLimits => "Ask whoever manages this PC's updates which updates are approved, or check in Settings > Windows Update that nothing is waiting. If the PC is yours alone, remove the deferral.",
+            CeCheckId.WindowsUpdatesInstalled => "Open Settings > Windows Update, choose Check for updates, and install everything it offers, including updates you hid. Then check again.",
             CeCheckId.WindowsAutomaticUpdates => "Open Settings > Windows Update and resume updates. If a policy turns them off, ask whoever manages this PC.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Turn on update checks and check for updates on the Updates page.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppsWithoutUpdateSource => "For each app, check it's on its maker's latest version (most have a \"Check for updates\" option), or uninstall it if you don't use it. Then you've confirmed this.",
@@ -322,6 +336,13 @@ public static class CeReadinessPresenter
         1 => "tomorrow",
         _ => "in " + Count(days, "day", "days")
     };
+
+    /// <summary>FR-CE-07: a policy subject ("deferred:N" or "server") in plain words.</summary>
+    private static string PolicyText(string subject) => subject == "server"
+        ? "updates come from an update server your organisation manages"
+        : subject.StartsWith("deferred:", StringComparison.Ordinal) && int.TryParse(subject["deferred:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int days) && days > 0
+            ? $"monthly updates are deferred by {Count(days, "day", "days")}"
+            : "monthly updates are deferred";
 
     private static int Int(string text) => int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
 

@@ -1,3 +1,11 @@
+# V3: Windows updates installed (2026-12-08)
+
+`FR-CE-07`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests` (an update published 20 days ago fails on the first scan; hidden updates count; paused, off, stale, deferred, managed or old-quality-update PCs can't pass; undated updates are never "within 14 days"; nothing read is Unknown).
+- `CyberEssentialsPresentationTests` (which history titles are monthly quality updates; policy and stale-search wording).
+- `ReadinessReaderBoundaryTests.NativeComRegistryAndWmiAccessIsReadOnly` (the Windows Update reader searches only its local store, reads history, and never installs, downloads or hides).
+
 # V3: 14-day clock from release dates, held updates and untracked apps (2026-12-08)
 
 `FR-CE-04a`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

@@ -25,7 +25,7 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 
 ## Requirements
 
-- **`FR-CE-01`** Readiness check. Reads this PC's settings, unelevated, with no network use and no change to any setting. It evaluates 15 checks across the five controls. Each check is Pass, Fail, Review (PC Steward can't decide it from this PC, such as MFA on online services) or Unknown (couldn't be read). A setting that couldn't be read is never a pass.
+- **`FR-CE-01`** Readiness check. Reads this PC's settings, unelevated, with no network use and no change to any setting. It evaluates 16 checks across the five controls (15 in step 1; `FR-CE-07` adds Windows updates installed). Each check is Pass, Fail, Review (PC Steward can't decide it from this PC, such as MFA on online services) or Unknown (couldn't be read). A setting that couldn't be read is never a pass.
 - **`FR-CE-02`** Windows lifecycle. Each listed Windows 11 build has its end-of-security-updates date, by edition family: Home/Pro 24 months, Enterprise/Education 36 months. A build or edition that isn't listed, such as LTSC or Server, is Review and is never guessed. A version within 60 days of its end date is Review.
 - **`FR-CE-03`** Self-check, not certification. The page says it is a self-check, that only a certification body certifies, and that Cyber Essentials covers every in-scope device and service. Step 1 saves no results.
 - **`FR-CE-04`** 14-day update clock and end-of-support software (ADR-036 amendment 1).
@@ -41,6 +41,13 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
   - When no update is waiting but some installed apps have no update source, the check is Review (Confirm), never Pass, and names them. The report lists them under "Apps PC Steward can't check for updates".
   - A pin, ignore or skip never removes an update from the clock. The page and report say "Pinned by you. It still counts for Cyber Essentials." (or Ignored, Skipped).
   - The page and every report always show "Not checked against a vulnerability scan: Software update results come from WinGet and Chocolatey only and have not been checked against an independent vulnerability scan. An assessor's scan may find issues not shown here." The banner can't be closed.
+- **`FR-CE-07`** Windows updates are installed (owner spec, 2026-12-08). Read unelevated from the Windows Update Agent's COM objects, alongside the other reads with its own 45-second limit and its own single-threaded apartment thread:
+  - when Windows Update last searched successfully (`LastSearchSuccessDate`);
+  - the software updates its last search found not installed, from its local store only (`Online` false, so PC Steward never starts an online search). Hidden updates are included: the search names `IsHidden=0` and `IsHidden=1`, because hidden updates are otherwise left out. Optional (browse-only) updates and feature upgrades aren't counted. Each update is aged from its `LastDeploymentChangeTime`, its publish date on the server that deploys it (UTC);
+  - the newest successful install of a Windows cumulative or security update in the update history, by title (not .NET);
+  - deferral of quality updates (Group Policy, MDM or the older Settings value) and a managed update server (`UseWUServer` with `WUServer`), from the registry.
+  - Rules, in order: any waiting update published more than 14 days ago is Fail, naming it, even while paused. Then each of these is Review (Confirm), never Pass: updates paused or turned off by policy; no successful search within 3 days ("Confirm: Windows Update has not checked recently"); a deferral or managed-server policy, named; a waiting update with no publish date; waiting updates all within 14 days; nothing waiting but no quality update installed within 45 days (monthly releases plus two weeks), or none found. Otherwise Pass. Nothing read is Unknown.
+  - The reader never installs, downloads, hides, or searches online; an architecture test pins its calls.
 - **`FR-CE-05`** Confirmed settings fixes (ADR-037).
   - One-click fixes exist for four findings: AutoPlay on, the Guest account enabled, no lockout or a threshold above 10, and UAC off. Every other finding keeps its guided steps: the built-in Administrator (it may be the owner's sign-in), an administrator daily account (needs a second account first), paused or disabled Windows updates, anti-malware, SmartScreen policy, MFA and the firewall (the Native AOT helper can't use the firewall's COM interface in the pilot).
   - Before anything changes, a dialog lists each change and how to undo it, and Cancel is the default. One Windows prompt covers the confirmed list.
@@ -66,6 +73,7 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 | Secure configuration | Sign-in locks after 10 wrong attempts or fewer | The lockout threshold is 0 (never) or above 10 |
 | Security update management | Windows still gets security updates | The build is past its end date (`FR-CE-02`) |
 | Security update management | Windows updates install automatically | `NoAutoUpdate` policy, or updates paused into the future |
+| Security update management | Windows updates are installed | A waiting Windows update published more than 14 days ago (`FR-CE-07`); Review when paused, not searched within 3 days, deferred or managed, undated, within 14 days, or no quality update within 45 days; Unknown if Windows Update can't be read |
 | Security update management | App updates are installed | Any update waiting more than 14 days since release, or since first seen where the release date isn't known (`FR-CE-04`, `FR-CE-04a`); Review "age unknown" for undated updates inside 14 days; Review while all are within 14 days; Review when nothing waits but some apps have no update source; Unknown before any check |
 | Security update management | No unsupported software | An installed app matches the end-of-support list (`FR-CE-04`); Review if none match |
 | User access control | Everyday account isn't an administrator | The signed-in account is in Administrators, even if UAC keeps it unelevated |
