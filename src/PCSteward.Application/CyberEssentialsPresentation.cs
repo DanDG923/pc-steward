@@ -21,8 +21,8 @@ public interface ICeUpdateClockReader
     Task<IReadOnlyList<CeOutstandingUpdate>> GetCeOutstandingUpdatesAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>One waiting update on the 14-day clock, as shown.</summary>
-public sealed record CePatchClockRow(string Name, string Versions, string Due, string FirstSeen, CePatchState State, StatusTone Tone);
+/// <summary>One waiting update on the 14-day clock, as shown. <see cref="Since"/> says when the clock started: its release date or when it was first seen.</summary>
+public sealed record CePatchClockRow(string Name, string Versions, string Due, string Since, CePatchState State, StatusTone Tone, string? OwnerHold = null);
 
 /// <summary>One check as shown: its title, what was found, how to fix it, and the page in PC Steward that helps, if any.</summary>
 public sealed record CeCheckRow(CeCheckId Id, CeCheckOutcome Outcome, string Title, string Finding, string? HowToFix, string OutcomeLabel, string Glyph, StatusTone Tone, ShellPage? OpenPage, CeFixId? OneClickFix = null);
@@ -46,6 +46,13 @@ public static class CeReadinessPresenter
     public const string CheckAgainLabel = "Check again";
     public const string CheckHelp = "(reads settings; changes nothing)";
     public const string CheckingText = "Checking this PC's settings…";
+    /// <summary>
+    /// Second review item 3: always shown on the page and in every report, and never dismissible, while no independent
+    /// vulnerability scan has been compared with PC Steward's results.
+    /// </summary>
+    public const string CoverageDisclaimerTitle = "Not checked against a vulnerability scan";
+    public const string CoverageDisclaimer = "Software update results come from WinGet and Chocolatey only and have not been checked against an independent vulnerability scan. An assessor's scan may find issues not shown here.";
+
     public const string Disclaimer = "This is a self-check to help you prepare. Only an assessment by a certification body can certify you, and Cyber Essentials covers every device and online service your organisation uses, not just this PC.";
     public const string RequirementsVersion = "Checks follow the Cyber Essentials Requirements for IT Infrastructure v3.3 (the Danzell question set, from April 2026).";
 
@@ -174,7 +181,9 @@ public static class CeReadinessPresenter
             CeReason.UpdatesPaused => $"Windows updates are paused until {DateText(First())}.",
             CeReason.NoAppUpdatesWaiting => "PC Steward's latest check found no app updates waiting.",
             CeReason.AppUpdatesWithinFourteenDays => $"{Count(Int(First()), "app update is", "app updates are")} waiting, all within 14 days. The next is due {DaysText(Int(Second()))}.",
-            CeReason.AppUpdatesOverdue => $"Waiting more than 14 days since PC Steward first saw the update: {List(s)}.",
+            CeReason.AppUpdatesOverdue => $"Waiting more than 14 days since release (or since PC Steward first saw it, where the release date isn't known): {List(s)}.",
+            CeReason.AppUpdatesAgeUnknown => $"Waiting, and the update source gives no release date, so PC Steward can't tell whether 14 days have passed: {List(s)}. Confirm: age unknown.",
+            CeReason.AppsWithoutUpdateSource => $"No app updates waiting that PC Steward can see, but no update source knows {Count(s.Count, "app", "apps")}, so it can't tell whether they're up to date: {List(s)}.",
             CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet, or update checks are off.",
             CeReason.UnsupportedSoftwareFound => $"These no longer get security updates from their makers: {List(s)}.",
             CeReason.NoKnownUnsupportedSoftware => $"None of the {First()} products on PC Steward's end-of-support list is installed.",
@@ -211,7 +220,9 @@ public static class CeReadinessPresenter
             CeCheckId.WindowsSupported => "Install the latest Windows 11 version from Settings > Windows Update before support ends.",
             CeCheckId.WindowsAutomaticUpdates => "Open Settings > Windows Update and resume updates. If a policy turns them off, ask whoever manages this PC.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Turn on update checks and check for updates on the Updates page.",
-            CeCheckId.AppUpdatesInstalled => "Install them from the Updates page. Cyber Essentials allows 14 days from release, and counts an update with no stated severity as critical. PC Steward counts from when it first saw the update, so the real deadline may be sooner.",
+            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppsWithoutUpdateSource => "For each app, check it's on its maker's latest version (most have a \"Check for updates\" option), or uninstall it if you don't use it. Then you've confirmed this.",
+            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesAgeUnknown => "Install them from the Updates page. If you can't yet, check each app's release notes for when the update came out: Cyber Essentials allows 14 days from release.",
+            CeCheckId.AppUpdatesInstalled => "Install them from the Updates page. Cyber Essentials allows 14 days from release, and counts an update with no stated severity as critical. Where the update source gives no release date, PC Steward counts from when it first saw the update, so the real deadline may be sooner.",
             CeCheckId.UnsupportedSoftwareRemoved when result.Reason == CeReason.InstalledAppsNotScanned => "Scan this PC from Home, then check again.",
             CeCheckId.UnsupportedSoftwareRemoved when result.Reason == CeReason.UnsupportedSoftwareFound => "Uninstall each one in Settings > Apps > Installed apps, or move to a version its maker still supports. Before removing a runtime (.NET or Visual C++), check no app you use still needs it.",
             CeCheckId.UnsupportedSoftwareRemoved => "Look through Installed apps for anything else its maker no longer updates, and remove it.",
@@ -240,20 +251,70 @@ public static class CeReadinessPresenter
         ArgumentNullException.ThrowIfNull(waiting);
         ArgumentNullException.ThrowIfNull(culture);
         ArgumentNullException.ThrowIfNull(zone);
-        return [.. waiting.OrderBy(update => update.FirstSeenUtc).ThenBy(update => update.Name, StringComparer.CurrentCultureIgnoreCase).Select(update =>
+        return [.. waiting.OrderBy(update => update.ClockStartUtc).ThenBy(update => update.Name, StringComparer.CurrentCultureIgnoreCase).Select(update =>
         {
             CePatchState state = CePatchClock.State(update, nowUtc);
             int left = CePatchClock.DaysLeft(update, nowUtc);
-            string due = state == CePatchState.Overdue ? $"Overdue by {Count(-left, "day", "days")}" : "Due " + DaysText(left);
+            string due = state switch
+            {
+                CePatchState.Overdue => $"Overdue by {Count(-left, "day", "days")}",
+                CePatchState.AgeUnknown => AgeUnknownText,
+                _ => "Due " + DaysText(left)
+            };
             string versions = update.InstalledVersion is { Length: > 0 } installed ? $"{installed} to {update.AvailableVersion}" : "Update to " + update.AvailableVersion;
-            string seen = "First seen " + TimeZoneInfo.ConvertTime(update.FirstSeenUtc, zone).ToString("d MMMM yyyy", culture);
-            StatusTone tone = state switch { CePatchState.Overdue => StatusTone.Critical, CePatchState.DueSoon => StatusTone.Attention, _ => StatusTone.Neutral };
-            return new CePatchClockRow(update.Name, versions, due, seen, state, tone);
+            string seen = update.CountsFromRelease
+                ? "Released " + update.ReleasedOn!.Value.ToString("d MMMM yyyy", culture)
+                : "First seen " + TimeZoneInfo.ConvertTime(update.FirstSeenUtc, zone).ToString("d MMMM yyyy", culture);
+            StatusTone tone = state switch { CePatchState.Overdue => StatusTone.Critical, CePatchState.DueSoon or CePatchState.AgeUnknown => StatusTone.Attention, _ => StatusTone.Neutral };
+            return new CePatchClockRow(update.Name, versions, due, seen, state, tone, HoldText(update.Hold));
         })];
     }
 
+    /// <summary>What the clock says about an update the owner held back; null when it wasn't.</summary>
+    public static string? HoldText(CeOwnerHold hold) => hold switch
+    {
+        CeOwnerHold.Pinned => "Pinned by you. It still counts for Cyber Essentials.",
+        CeOwnerHold.Ignored => "Ignored by you. It still counts for Cyber Essentials.",
+        CeOwnerHold.Skipped => "Skipped by you. It still counts for Cyber Essentials.",
+        _ => null
+    };
+
+    /// <summary>
+    /// FR-CE-04 (owner review 2026-12-08): marks each waiting update whose app the owner pinned, ignored or skipped, matched by
+    /// source and package. A hold never removes an update from the clock.
+    /// </summary>
+    public static IReadOnlyList<CeOutstandingUpdate> WithOwnerHolds(IReadOnlyList<CeOutstandingUpdate> waiting, IEnumerable<UpdateIntelligenceItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(waiting);
+        ArgumentNullException.ThrowIfNull(items);
+        Dictionary<(string, string), CeOwnerHold> holds = new(SourcePackageComparer.Instance);
+        foreach (UpdateIntelligenceItem item in items)
+        {
+            CeOwnerHold hold = item.Status switch
+            {
+                UpdateIntelligenceStatus.Pinned => CeOwnerHold.Pinned,
+                UpdateIntelligenceStatus.Ignored => CeOwnerHold.Ignored,
+                UpdateIntelligenceStatus.Skipped => CeOwnerHold.Skipped,
+                _ => CeOwnerHold.None
+            };
+            if (hold != CeOwnerHold.None && item.Mapping is { } mapping) holds.TryAdd((mapping.SourceId, mapping.PackageId), hold);
+        }
+
+        return [.. waiting.Select(update => holds.TryGetValue((update.SourceId, update.PackageId), out CeOwnerHold hold) ? update with { Hold = hold } : update)];
+    }
+
+    private sealed class SourcePackageComparer : IEqualityComparer<(string, string)>
+    {
+        public static readonly SourcePackageComparer Instance = new();
+        public bool Equals((string, string) x, (string, string) y) => StringComparer.OrdinalIgnoreCase.Equals(x.Item1, y.Item1) && StringComparer.OrdinalIgnoreCase.Equals(x.Item2, y.Item2);
+        public int GetHashCode((string, string) obj) => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Item1), StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Item2));
+    }
+
+    /// <summary>FR-CE-04a: an update with no release date, seen within 14 days. It may already be overdue.</summary>
+    public const string AgeUnknownText = "Confirm: age unknown";
+
     public const string PatchClockTitle = "14-day update clock";
-    public const string PatchClockDescription = "Each app update that's waiting, counted from when PC Steward first saw it. Cyber Essentials allows 14 days from release.";
+    public const string PatchClockDescription = "Each app update that's waiting, counted from its release date where WinGet gives one. Cyber Essentials allows 14 days from release. Without a release date, an update seen more than 14 days ago is overdue; otherwise its age is unknown and you confirm it.";
 
     private static string DaysText(int days) => days switch
     {

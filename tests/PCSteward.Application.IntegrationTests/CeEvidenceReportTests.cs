@@ -49,6 +49,20 @@ public sealed class CeEvidenceReportTests
             StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(item));
         StringAssert.Contains(html, "Apps installed only for other user accounts");
         StringAssert.Contains(html, "checked on 8 December 2026");
+        StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(CeReadinessPresenter.CoverageDisclaimer), "always in the report");
+        StringAssert.Contains(html, "This PC's apps weren't scanned.");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-06")]
+    public void TheReportNamesAppsNoUpdateSourceKnows()
+    {
+        CeInstalledApp[] apps = [new("Known App", "1"), new("Acme <Editor>", "2", NoUpdateSource: true)];
+        CeEvidenceInput input = Input(updates: []) with { InstalledApps = apps };
+        string html = CeEvidenceReportBuilder.Build(input, British, TimeZoneInfo.Utc).Html;
+        StringAssert.Contains(html, "Apps PC Steward can't check for updates");
+        StringAssert.Contains(html, "<li>Acme &lt;Editor&gt;</li>");
+        Assert.IsFalse(html.Contains("<li>Known App</li>", StringComparison.Ordinal));
     }
 
     [TestMethod]

@@ -1,3 +1,13 @@
+# V3: 14-day clock from release dates, held updates and untracked apps (2026-12-08)
+
+`FR-CE-04a`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests` (an update first seen today but released 30 days ago is overdue; one with no release date is never "within 14 days" and is still overdue past 14 days from first seen; implausible dates are ignored; apps with no update source make the check Review).
+- `CeReleaseDateTests` (fixed `winget show` arguments; IDs and versions that could read as options are refused; the date counts only for the same package and version; only the `winget` source is asked; each version once; failures aren't saved; the read limit; nothing here stops the clock being read).
+- `CeUpdateClockStoreTests.TheReleaseDateOfTheVersionFirstSeenIsKeptAndAskedForOnce` (the first-seen version's date, untrusted storage, pruning on install, Clear source metadata).
+- `CyberEssentialsPresentationTests` (age-unknown rows, "Released" dates, a pinned overdue update still fails and is labelled).
+- `CeEvidenceReportTests` (the coverage disclaimer is always in the report; apps with no update source are named and encoded).
+
 # V3 step 4: dated Cyber Essentials evidence report (2026-12-08)
 
 `FR-CE-06`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

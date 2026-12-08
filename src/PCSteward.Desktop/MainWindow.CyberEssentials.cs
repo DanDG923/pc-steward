@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private readonly ICeDeviceFactsSource? ceDeviceFacts;
     private readonly Func<CancellationToken, Task<IReadOnlyList<CeOutstandingUpdate>>>? ceUpdateClock;
     private IReadOnlyList<CeOutstandingUpdate>? ceOutstandingUpdates;
+    private IReadOnlyList<CeInstalledApp>? ceInstalledApps;
     private CeReadinessPresentation? ceReadiness;
     private DateTimeOffset? ceCheckedAt;
     private bool ceChecking;
@@ -48,6 +49,7 @@ public sealed partial class MainWindow
         check.Click += async (_, _) => await RunCyberEssentialsCheckAsync();
         panel.Children.Add(StewardVisuals.PageHeader(CeReadinessPresenter.Title, CeReadinessPresenter.PageDescription, action: check));
         panel.Children.Add(StewardVisuals.InformationBanner("A self-check, not a certificate", CeReadinessPresenter.Disclaimer, "neutral"));
+        panel.Children.Add(StewardVisuals.InformationBanner(CeReadinessPresenter.CoverageDisclaimerTitle, CeReadinessPresenter.CoverageDisclaimer, "attention"));
 
         if (ceDeviceFacts is null)
         {
@@ -151,7 +153,8 @@ public sealed partial class MainWindow
             CeDeviceFacts facts = await ceDeviceFacts.ReadAsync(CancellationToken.None);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ceOutstandingUpdates = await CyberEssentialsOutstandingUpdatesAsync();
-            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = CyberEssentialsInstalledApps() };
+            ceInstalledApps = CyberEssentialsInstalledApps();
+            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = ceInstalledApps };
             ceWindows = facts.Windows;
             ceResults = CeReadinessRules.Evaluate(facts, now);
             ceReadiness = CeReadinessPresenter.Build(ceResults);
@@ -258,7 +261,7 @@ public sealed partial class MainWindow
         }
 
         CeEvidenceReport report = CeEvidenceReportBuilder.Build(
-            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog]),
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps),
             CultureInfo.CurrentCulture, TimeZoneInfo.Local);
         FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
         picker.FileTypeChoices.Add("Web page", [".html"]);
@@ -299,7 +302,8 @@ public sealed partial class MainWindow
         if (ceUpdateClock is null || !viewModel.IsUpdateSourceEnabled || viewModel.Sources.Count == 0) return null;
         try
         {
-            return await ceUpdateClock(CancellationToken.None);
+            // A pin, ignore or skip never hides a waiting update from the clock; it is marked so the page and report say so.
+            return CeReadinessPresenter.WithOwnerHolds(await ceUpdateClock(CancellationToken.None), viewModel.UpdateItems);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -309,7 +313,8 @@ public sealed partial class MainWindow
 
     /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list; null before the first scan.</summary>
     private IReadOnlyList<CeInstalledApp>? CyberEssentialsInstalledApps() =>
-        viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version))];
+        viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version,
+            row.Status == nameof(UpdateIntelligenceStatus.Unmanaged)))];
 
     /// <summary>FR-CE-04: the 14-day clock under Security update management, most urgent first.</summary>
     private void AddCyberEssentialsPatchClock(StackPanel panel, IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset now)
@@ -321,7 +326,7 @@ public sealed partial class MainWindow
         {
             string tone = StewardStatus.ToneName(row.Tone);
             Border due = StewardVisuals.Badge(row.Due, row.State == CePatchState.Overdue ? "\uE7BA" : "\uE823", tone, $"{row.Name}: {row.Due}");
-            rows.Add(StewardVisuals.RowCard("\uE895", row.Name, $"{row.Versions} · {row.FirstSeen}", due, tone));
+            rows.Add(StewardVisuals.RowCard("\uE895", row.Name, row.OwnerHold is { } held ? $"{row.Versions} · {row.Since} · {held}" : $"{row.Versions} · {row.Since}", due, tone));
         }
         panel.Children.Add(StewardVisuals.ListCard(rows));
         Button open = StewardVisuals.ActionButton("Open Updates");

@@ -16,7 +16,8 @@ public sealed record CeEvidenceInput(
     DateTimeOffset CheckedAtUtc,
     IReadOnlyList<CeCheckResult> Results,
     IReadOnlyList<CeOutstandingUpdate>? OutstandingUpdates,
-    IReadOnlyList<CeFixLogEntry> Fixes);
+    IReadOnlyList<CeFixLogEntry> Fixes,
+    IReadOnlyList<CeInstalledApp>? InstalledApps = null);
 
 /// <summary>The finished report: a suggested file name and one self-contained HTML document.</summary>
 public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
@@ -70,7 +71,7 @@ public static class CeEvidenceReportBuilder
         "Apps that neither WinGet nor Chocolatey knows (shown as \"No update source\"). Their updates aren't tracked by the 14-day clock.",
         "Drivers and firmware (including BIOS or UEFI).",
         "Whether each Windows update is installed. PC Steward checks that automatic updates are on and not paused, not the update history.",
-        "Vulnerability severity. No severity feed is used: every app update is held to 14 days, counted from when PC Steward first saw it, which can be later than its release.",
+        "Vulnerability severity. No severity feed is used: every app update is held to 14 days, counted from its release date where WinGet gives one, otherwise from when PC Steward first saw it, which can be later than its release. An app that skipped versions is counted from the release PC Steward first saw, not the oldest one it missed.",
         $"Software out of support but missing from PC Steward's list ({CeEndOfLifeCatalog.Entries.Count} entries, checked on {CeEndOfLifeCatalog.CheckedOn.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}).",
         "Other devices, network equipment, boundary firewalls and online services, which Cyber Essentials also covers.",
     ];
@@ -89,6 +90,7 @@ public static class CeEvidenceReportBuilder
 
         html.Append("<h1>Cyber Essentials self-check</h1>\n");
         html.Append("<p class=\"lead\">").Append(E(CeReadinessPresenter.Disclaimer)).Append("</p>\n");
+        html.Append("<p class=\"lead\"><strong>").Append(E(CeReadinessPresenter.CoverageDisclaimerTitle)).Append(".</strong> ").Append(E(CeReadinessPresenter.CoverageDisclaimer)).Append("</p>\n");
         html.Append("<table class=\"facts\">\n");
         Fact(html, "Device", input.DeviceName);
         Fact(html, "Windows", WindowsText(input.Windows));
@@ -110,7 +112,11 @@ public static class CeEvidenceReportBuilder
                 html.Append("</td><td>").Append(E(Requirement(row.Id))).Append("</td></tr>\n");
             }
             html.Append("</tbody>\n</table>\n");
-            if (section.Control == CeControl.SecurityUpdateManagement) AppendPatchClock(html, input, culture, zone);
+            if (section.Control == CeControl.SecurityUpdateManagement)
+            {
+                AppendPatchClock(html, input, culture, zone);
+                AppendAppsWithoutUpdateSource(html, input);
+            }
         }
 
         AppendFixes(html, input, culture, zone);
@@ -140,11 +146,31 @@ public static class CeEvidenceReportBuilder
             return;
         }
         html.Append("<p>").Append(E(CeReadinessPresenter.PatchClockDescription)).Append("</p>\n");
-        html.Append("<table class=\"checks\">\n<thead><tr><th>App</th><th>Versions</th><th>First seen</th><th>Due</th></tr></thead>\n<tbody>\n");
+        html.Append("<table class=\"checks\">\n<thead><tr><th>App</th><th>Versions</th><th>Clock started</th><th>Due</th></tr></thead>\n<tbody>\n");
         foreach (CePatchClockRow row in CeReadinessPresenter.PatchClock(input.OutstandingUpdates, input.CheckedAtUtc, culture, zone))
             html.Append("<tr class=\"").Append(row.State == CePatchState.Overdue ? "fail" : "review").Append("\"><td>").Append(E(row.Name)).Append("</td><td>")
-                .Append(E(row.Versions)).Append("</td><td>").Append(E(row.FirstSeen)).Append("</td><td>").Append(E(row.Due)).Append("</td></tr>\n");
+                .Append(E(row.Versions)).Append("</td><td>").Append(E(row.Since)).Append("</td><td>").Append(E(row.OwnerHold is { } held ? row.Due + ". " + held : row.Due)).Append("</td></tr>\n");
         html.Append("</tbody>\n</table>\n");
+    }
+
+    /// <summary>Second review item 4: the apps no update source knows, named so the owner can confirm each one.</summary>
+    private static void AppendAppsWithoutUpdateSource(StringBuilder html, CeEvidenceInput input)
+    {
+        string[] untracked = CeReadinessRules.AppsWithoutUpdateSource(input.InstalledApps);
+        html.Append("<h3>Apps PC Steward can't check for updates</h3>\n");
+        if (input.InstalledApps is null)
+        {
+            html.Append("<p>This PC's apps weren't scanned.</p>\n");
+            return;
+        }
+        if (untracked.Length == 0)
+        {
+            html.Append("<p>An update source knows every app PC Steward found.</p>\n");
+            return;
+        }
+        html.Append("<p>No update source knows these apps, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n<ul>\n");
+        foreach (string name in untracked) html.Append("<li>").Append(E(name)).Append("</li>\n");
+        html.Append("</ul>\n");
     }
 
     private static void AppendFixes(StringBuilder html, CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)

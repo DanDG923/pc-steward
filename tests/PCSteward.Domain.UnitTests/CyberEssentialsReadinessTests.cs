@@ -200,11 +200,74 @@ public sealed class CyberEssentialsReadinessTests
     [DataRow(13.9, CePatchState.DueSoon, 0, DisplayName = "last day")]
     [DataRow(14.0, CePatchState.DueSoon, 0, DisplayName = "deadline instant")]
     [DataRow(14.01, CePatchState.Overdue, -1, DisplayName = "just past")]
-    public void TheClockCountsFourteenDaysFromFirstSeen(double daysAgo, CePatchState state, int daysLeft)
+    public void TheClockCountsFourteenDaysFromRelease(double daysAgo, CePatchState state, int daysLeft)
     {
-        CeOutstandingUpdate update = Update("App", Now.AddDays(-daysAgo));
-        Assert.AreEqual(state, CePatchClock.State(update, Now));
-        Assert.AreEqual(daysLeft, CePatchClock.DaysLeft(update, Now));
+        CeOutstandingUpdate update = Update("App", Now);
+        DateTimeOffset at = update.ClockStartUtc.AddDays(daysAgo);
+        Assert.AreEqual(state, CePatchClock.State(update, at));
+        Assert.AreEqual(daysLeft, CePatchClock.DaysLeft(update, at));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04a")]
+    public void AnUpdateFirstSeenTodayButReleasedThirtyDaysAgoIsOverdue()
+    {
+        CeOutstandingUpdate released = Update("App", Now) with { ReleasedOn = DateOnly.FromDateTime(Now.AddDays(-30).UtcDateTime) };
+        Assert.IsTrue(released.CountsFromRelease);
+        Assert.AreEqual(new DateTimeOffset(released.ReleasedOn!.Value.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), released.ClockStartUtc);
+        Assert.AreEqual(CePatchState.Overdue, CePatchClock.State(released, Now));
+        CeCheckResult result = Check(Ready with { OutstandingAppUpdates = [released, Update("Other", Now.AddDays(-1))] }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Fail, result.Outcome);
+        AssertSubjects(result, "App");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04a")]
+    [DataRow(0.0, DisplayName = "seen just now")]
+    [DataRow(7.0, DisplayName = "seen a week ago")]
+    [DataRow(13.9, DisplayName = "seen 13.9 days ago")]
+    public void AnUpdateWithNoReleaseDateIsNeverWithinFourteenDays(double daysAgo)
+    {
+        CeOutstandingUpdate unknown = Update("App", Now.AddDays(-daysAgo)) with { ReleasedOn = null };
+        Assert.AreEqual(CePatchState.AgeUnknown, CePatchClock.State(unknown, Now));
+        CeCheckResult result = Check(Ready with { OutstandingAppUpdates = [unknown, Update("Known", Now.AddDays(-1))] }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, result.Outcome);
+        Assert.AreEqual(CeReason.AppUpdatesAgeUnknown, result.Reason, "not 'within 14 days'");
+        AssertSubjects(result, "App");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04a")]
+    public void FirstSeenStillProvesAnUpdateWithNoReleaseDateOverdue()
+    {
+        CeOutstandingUpdate unknown = Update("App", Now.AddDays(-15)) with { ReleasedOn = null };
+        Assert.AreEqual(CePatchState.Overdue, CePatchClock.State(unknown, Now));
+        Assert.AreEqual(CeReason.AppUpdatesOverdue, Check(Ready with { OutstandingAppUpdates = [unknown] }, CeCheckId.AppUpdatesInstalled).Reason);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04a")]
+    [DataRow(-3, DisplayName = "dated after first seen")]
+    [DataRow(10000, DisplayName = "before 2000")]
+    public void AnImplausibleReleaseDateLeavesTheAgeUnknown(int daysBeforeSeen)
+    {
+        DateTimeOffset seen = Now.AddDays(-5);
+        CeOutstandingUpdate update = Update("App", seen) with { ReleasedOn = DateOnly.FromDateTime(seen.UtcDateTime).AddDays(-daysBeforeSeen) };
+        Assert.IsFalse(update.CountsFromRelease);
+        Assert.AreEqual(seen, update.ClockStartUtc, "a release date can only bring the deadline forward");
+        Assert.AreEqual(CePatchState.AgeUnknown, CePatchClock.State(update, Now));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void AppsWithNoUpdateSourceMakeTheCheckConfirmNeverAPass()
+    {
+        CeInstalledApp[] apps = [new("Zed Tool", "1"), new("Acme Editor", "2", NoUpdateSource: true), new("Old Thing", null, NoUpdateSource: true), new("acme editor", "2", NoUpdateSource: true)];
+        CeCheckResult result = Check(Ready with { OutstandingAppUpdates = [], InstalledApps = apps }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, result.Outcome);
+        Assert.AreEqual(CeReason.AppsWithoutUpdateSource, result.Reason);
+        AssertSubjects(result, "Acme Editor", "Old Thing");
+        Assert.AreEqual(CeCheckOutcome.Pass, Check(Ready with { OutstandingAppUpdates = [], InstalledApps = [apps[0]] }, CeCheckId.AppUpdatesInstalled).Outcome);
     }
 
     [TestMethod]
@@ -285,7 +348,8 @@ public sealed class CyberEssentialsReadinessTests
 
     private static void AssertSubjects(CeCheckResult result, params string[] expected) => CollectionAssert.AreEqual(expected, result.Subjects.ToArray(), result.Id.ToString());
 
-    private static CeOutstandingUpdate Update(string name, DateTimeOffset firstSeen) => new("winget", name + ".Id", name, "1.0", "2.0", firstSeen);
+    /// <summary>A waiting update released the day it was first seen, so its age is known.</summary>
+    private static CeOutstandingUpdate Update(string name, DateTimeOffset firstSeen) => new("winget", name + ".Id", name, "1.0", "2.0", firstSeen, DateOnly.FromDateTime(firstSeen.UtcDateTime));
 
     private static CeCheckResult Check(CeDeviceFacts facts, CeCheckId id, DateTimeOffset? at = null) => Find(CeReadinessRules.Evaluate(facts, at ?? Now), id);
 

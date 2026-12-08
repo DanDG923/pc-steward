@@ -74,6 +74,10 @@ public enum CeReason
     AppUpdatesWithinFourteenDays,
     AppUpdatesOverdue,
     AppUpdatesNotChecked,
+    /// <summary>FR-CE-04a: updates within 14 days of first seen whose release date isn't known (subjects: the apps).</summary>
+    AppUpdatesAgeUnknown,
+    /// <summary>No updates waiting, but some apps have no update source (subjects: the apps). Confirm, never a pass.</summary>
+    AppsWithoutUpdateSource,
     UnsupportedSoftwareFound,
     NoKnownUnsupportedSoftware,
     InstalledAppsNotScanned,
@@ -234,7 +238,7 @@ public static class CeReadinessRules
             UnlockLockout(facts.LockoutThreshold),
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
-            AppUpdatesInstalled(facts.OutstandingAppUpdates, nowUtc),
+            AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc),
             UnsupportedSoftwareRemoved(facts.InstalledApps, nowUtc),
             DailyAccountNotAdministrator(facts.UserAccess),
             UacOn(facts.UserAccess),
@@ -350,19 +354,33 @@ public static class CeReadinessRules
     }
 
     /// <summary>
-    /// FR-CE-04: any update waiting longer than 14 days since PC Steward first saw it fails (subjects: the apps, oldest first).
-    /// Updates still inside the window are Review (subjects: how many, and the fewest days left).
+    /// FR-CE-04: any update waiting longer than 14 days since its release (or since PC Steward first saw it) fails (subjects: the apps, oldest first).
+    /// Updates with no release date are Review, "age unknown" (subjects: the apps), never "within 14 days" (FR-CE-04a). Updates
+    /// still inside the window are Review (subjects: how many, and the fewest days left).
     /// </summary>
-    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, DateTimeOffset nowUtc)
+    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc)
     {
         const CeCheckId id = CeCheckId.AppUpdatesInstalled;
         if (waiting is null) return Result(id, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked);
-        if (waiting.Count == 0) return Result(id, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting);
-        string[] overdue = [.. waiting.Where(update => CePatchClock.State(update, nowUtc) == CePatchState.Overdue).OrderBy(update => update.FirstSeenUtc).Select(update => update.Name)];
+        if (waiting.Count == 0)
+        {
+            // Second review item 4: an app no update source knows could have an update waiting, so it is Confirm, never a pass.
+            string[] untracked = AppsWithoutUpdateSource(apps);
+            return untracked.Length == 0
+                ? Result(id, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting)
+                : Result(id, CeCheckOutcome.Review, CeReason.AppsWithoutUpdateSource, untracked);
+        }
+        string[] overdue = [.. waiting.Where(update => CePatchClock.State(update, nowUtc) == CePatchState.Overdue).OrderBy(update => update.ClockStartUtc).Select(update => update.Name)];
         if (overdue.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.AppUpdatesOverdue, overdue);
+        string[] unknown = [.. waiting.Where(update => CePatchClock.State(update, nowUtc) == CePatchState.AgeUnknown).OrderBy(update => update.FirstSeenUtc).ThenBy(update => update.Name, StringComparer.Ordinal).Select(update => update.Name)];
+        if (unknown.Length != 0) return Result(id, CeCheckOutcome.Review, CeReason.AppUpdatesAgeUnknown, unknown);
         int fewest = waiting.Min(update => CePatchClock.DaysLeft(update, nowUtc));
         return Result(id, CeCheckOutcome.Review, CeReason.AppUpdatesWithinFourteenDays, [Number(waiting.Count), Number(Math.Max(fewest, 0))]);
     }
+
+    /// <summary>Installed apps no update source identifies, by name, each name once.</summary>
+    public static string[] AppsWithoutUpdateSource(IReadOnlyList<CeInstalledApp>? apps) =>
+        apps is null ? [] : [.. apps.Where(app => app.NoUpdateSource).Select(app => app.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>FR-CE-04: installed software on the end-of-support list fails; finding none is Review, because the list can't be complete.</summary>
     internal static CeCheckResult UnsupportedSoftwareRemoved(IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc)

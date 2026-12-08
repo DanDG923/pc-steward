@@ -12,6 +12,7 @@ namespace PCSteward.Application.IntegrationTests;
 [TestClass]
 public sealed class CeUpdateClockStoreTests
 {
+    private static readonly string[] FirstToRead = ["Contoso.Widget@1.1", "Contoso.Gadget@3.1"];
     private static readonly DateTimeOffset Day1 = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -50,6 +51,45 @@ public sealed class CeUpdateClockStoreTests
     }
 
     [TestMethod]
+    [TestCategory("FR-CE-04a")]
+    public async Task TheReleaseDateOfTheVersionFirstSeenIsKeptAndAskedForOnce()
+    {
+        await using TestDatabase database = await TestDatabase.CreateAsync();
+        await Save(database, Day1, Package("Contoso.Widget", "1.0", "1.1"), Package("Contoso.Gadget", "3.0", "3.1"), Package("Contoso.Current", "2.0", "2.0"));
+        CollectionAssert.AreEquivalent(FirstToRead, await ToRead(database));
+
+        await database.Store.SaveCeReleaseDatesAsync(
+        [
+            new(new("winget", "Contoso.Widget", "1.1"), new DateOnly(2026, 11, 20), Day1),
+            new(new("winget", "Contoso.Gadget", "3.1"), null, Day1)
+        ], CancellationToken.None);
+        Assert.HasCount(0, await ToRead(database), "each version is asked about once, 'no date' included");
+
+        // A newer release doesn't move the clock: the date stays the one for 1.1, the version first seen.
+        await Save(database, Day1.AddDays(3), Package("Contoso.Widget", "1.0", "1.2"), Package("Contoso.Gadget", "3.0", "3.1"));
+        IReadOnlyList<CeOutstandingUpdate> waiting = await database.Store.GetCeOutstandingUpdatesAsync(CancellationToken.None);
+        CeOutstandingUpdate widget = waiting.Single(update => update.PackageId == "Contoso.Widget");
+        Assert.AreEqual(new DateOnly(2026, 11, 20), widget.ReleasedOn);
+        Assert.IsTrue(widget.CountsFromRelease);
+        Assert.IsNull(waiting.Single(update => update.PackageId == "Contoso.Gadget").ReleasedOn);
+
+        // Installing it drops its dates with its clock.
+        await Save(database, Day1.AddDays(5), Package("Contoso.Widget", "1.2", "1.2"), Package("Contoso.Gadget", "3.0", "3.1"));
+        Assert.AreEqual(0L, await database.ScalarAsync("SELECT COUNT(*) FROM ce_release_dates WHERE package_id = 'Contoso.Widget';"));
+
+        await database.ExecuteAsync("UPDATE ce_release_dates SET released_on = '2026-11-01';");
+        Assert.AreEqual(new DateOnly(2026, 11, 1), (await database.Store.GetCeOutstandingUpdatesAsync(CancellationToken.None)).Single().ReleasedOn);
+        await database.ExecuteAsync("UPDATE ce_release_dates SET released_on = 'not a date';");
+        Assert.IsNull((await database.Store.GetCeOutstandingUpdatesAsync(CancellationToken.None)).Single().ReleasedOn, "storage is untrusted");
+
+        Assert.IsTrue((await database.Store.ClearSourceMetadataAsync(CancellationToken.None)).Succeeded);
+        Assert.AreEqual(0L, await database.ScalarAsync("SELECT COUNT(*) FROM ce_release_dates;"));
+    }
+
+    private static async Task<string[]> ToRead(TestDatabase database) =>
+        [.. (await database.Store.GetCeReleaseDatesToReadAsync(CancellationToken.None)).Select(request => $"{request.PackageId}@{request.Version}")];
+
+    [TestMethod]
     [TestCategory("FR-CE-04")]
     public async Task ClearingSourceMetadataClearsTheClock()
     {
@@ -68,6 +108,7 @@ public sealed class CeUpdateClockStoreTests
         await using TestDatabase database = await TestDatabase.CreateAsync();
         Assert.AreEqual(18L, await database.ScalarAsync("SELECT MAX(version) FROM schema_migrations;"));
         Assert.AreEqual(1L, await database.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ce_update_first_seen';"));
+        Assert.AreEqual(1L, await database.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ce_release_dates';"));
     }
 
     private static Task Save(TestDatabase database, DateTimeOffset at, params SourcePackageRecord[] packages) =>
@@ -128,10 +169,10 @@ public sealed class CePatchClockNotificationTests
         DateTimeOffset now = new(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
         CeOutstandingUpdate[] waiting =
         [
-            new("winget", "A", "A", "1", "2", now.AddDays(-20)),
-            new("winget", "B", "B", "1", "2", now.AddDays(-15)),
-            new("winget", "C", "C", "1", "2", now.AddDays(-12)),
-            new("winget", "D", "D", "1", "2", now.AddDays(-1))
+            new("winget", "A", "A", "1", "2", now.AddDays(-20), DateOnly.FromDateTime(now.AddDays(-20).UtcDateTime)),
+            new("winget", "B", "B", "1", "2", now.AddDays(-15), DateOnly.FromDateTime(now.AddDays(-15).UtcDateTime)),
+            new("winget", "C", "C", "1", "2", now.AddDays(-12), DateOnly.FromDateTime(now.AddDays(-12).UtcDateTime)),
+            new("winget", "D", "D", "1", "2", now.AddDays(-1), DateOnly.FromDateTime(now.AddDays(-1).UtcDateTime))
         ];
         ScheduledCheckFindings findings = new ScheduledCheckFindings(4, 0, 0).WithPatchClock(waiting, now);
         Assert.AreEqual(2, findings.PatchOverdue);

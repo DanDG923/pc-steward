@@ -422,7 +422,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
         }
     }
 
-    public Task<AdvancedDataClearResult> ClearSourceMetadataAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Source metadata", ["ce_update_first_seen", "source_package_cache", "source_snapshots"], ["source."], cancellationToken);
+    public Task<AdvancedDataClearResult> ClearSourceMetadataAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Source metadata", ["ce_release_dates", "ce_update_first_seen", "source_package_cache", "source_snapshots"], ["source."], cancellationToken);
 
     /// <remarks>ADR-027 F5 (owner choice): failed-update AI explanations go with update history; diagnostic-timeline ones and the spending ledger stay.</remarks>
     public Task<AdvancedDataClearResult> ClearUpdateHistoryAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Update history", ["update_job_history", "update_job_execution_state"], ["history."], cancellationToken,

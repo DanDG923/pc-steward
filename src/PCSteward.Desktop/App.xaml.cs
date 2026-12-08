@@ -151,7 +151,11 @@ public partial class App : global::Microsoft.UI.Xaml.Application
         (AdvisoryAiSetupService? Setup, AdvisoryAiExplainService? Explain) advisoryAi = CreateAdvisoryAi(database);
         // Independent review L5 (FR-UPD-15, ADR-031): a fault building the compiled reviewed-release list never fails startup; it shows as unavailable.
         MainWindow window = new(workflow, viewModel, downloads, updates, database, new ScheduledCheckRegistrationService(scheduleRegistrar), database, database, ChocolateyReviewedRouteProbe.ProbeSplitTokenState, ChocolateyClientReleaseCatalogFacts.ReadOrUnavailable(() => ChocolateyClientReleaseCatalog.Current), ChocolateyInstalledClientProbe.ObserveAsync, chocolateyClientUpdates.CreateSession, chocolateyPackageUpdates.CreateSession, CreateDiagnostics(database), showPostResetOnboarding, () => AcknowledgeOnboarding(stateDirectory, database), advisoryAi.Setup, advisoryAi.Explain, new PCSteward.Readiness.Windows.WindowsCeDeviceFactsSource(),
-            token => DataOperationLease.RunReadAsync(database.GetCeOutstandingUpdatesAsync, token), CeSettingsFixComposition.Create());
+            // FR-CE-04a: before the clock is read, release dates still missing are asked of WinGet (outside the data lease) and saved.
+            token => CeReleaseDateRefresh.ReadClockAsync(cancellation => DataOperationLease.RunReadAsync(database.GetCeReleaseDatesToReadAsync, cancellation),
+                new WingetReleaseDateSource(), (answers, cancellation) => DataOperationLease.RunAsync(inner => database.SaveCeReleaseDatesAsync(answers, inner), cancellation),
+                cancellation => DataOperationLease.RunReadAsync(database.GetCeOutstandingUpdatesAsync, cancellation), token),
+            CeSettingsFixComposition.Create());
         ActivateWindow(window);
         }
         catch (Exception exception)

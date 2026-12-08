@@ -13,7 +13,10 @@ namespace PCSteward.Application.IntegrationTests;
 public sealed class CyberEssentialsPresentationTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 20, 0, 0, TimeSpan.Zero);
-    private static readonly string[] ClockOrder = ["VLC media player", "7-Zip", "Firefox"];
+
+    /// <summary>A release date <paramref name="days"/> from <see cref="Now"/>'s date.</summary>
+    private static DateOnly Day(int days) => DateOnly.FromDateTime(Now.UtcDateTime).AddDays(days);
+    private static readonly string[] ClockOrder = ["VLC media player", "7-Zip", "Firefox", "Notepad++"];
     private static readonly string[] ControlTitles = ["Firewalls", "Secure configuration", "Security update management", "User access control", "Malware protection"];
 
     private static readonly CeDeviceFacts Ready = new()
@@ -106,18 +109,47 @@ public sealed class CyberEssentialsPresentationTests
     [TestCategory("FR-CE-04")]
     public void WaitingAppUpdatesLinkToUpdatesAndOverdueOnesAreNamed()
     {
-        CeOutstandingUpdate fresh = new("winget", "Mozilla.Firefox", "Firefox", "146.0", "146.0.1", Now.AddDays(-4));
+        CeOutstandingUpdate fresh = new("winget", "Mozilla.Firefox", "Firefox", "146.0", "146.0.1", Now.AddDays(-4), Day(-4));
         CeCheckRow inTime = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [fresh] }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
-        Assert.AreEqual("1 app update is waiting, all within 14 days. The next is due in 10 days.", inTime.Finding);
+        Assert.AreEqual("1 app update is waiting, all within 14 days. The next is due in 9 days.", inTime.Finding);
         Assert.AreEqual(ShellPage.Updates, inTime.OpenPage);
         StringAssert.Contains(inTime.HowToFix, "14 days from release");
         StringAssert.Contains(inTime.HowToFix, "real deadline may be sooner");
 
-        CeOutstandingUpdate old = new("winget", "VideoLAN.VLC", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16));
+        CeOutstandingUpdate old = new("winget", "VideoLAN.VLC", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16), Day(-16));
         CeCheckRow late = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [fresh, old] }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
         Assert.AreEqual("Fix needed", late.OutcomeLabel);
-        Assert.AreEqual("Waiting more than 14 days since PC Steward first saw the update: VLC media player.", late.Finding);
+        Assert.AreEqual("Waiting more than 14 days since release (or since PC Steward first saw it, where the release date isn't known): VLC media player.", late.Finding);
     }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void APinnedOrIgnoredUpdateStillCountsAndSaysWhoHeldIt()
+    {
+        CeOutstandingUpdate[] waiting =
+        [
+            new("winget", "VideoLAN.VLC", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16), Day(-16)),
+            new("winget", "Mozilla.Firefox", "Firefox", "146.0", "146.0.1", Now.AddDays(-4), Day(-4))
+        ];
+        UpdateIntelligenceItem[] items =
+        [
+            Item("vlc", UpdateIntelligenceStatus.Pinned, "WINGET", "videolan.vlc"),
+            Item("firefox", UpdateIntelligenceStatus.Current, "winget", "Mozilla.Firefox"),
+            Item("other", UpdateIntelligenceStatus.Ignored, "winget", "Other.App")
+        ];
+        IReadOnlyList<CeOutstandingUpdate> held = CeReadinessPresenter.WithOwnerHolds(waiting, items);
+        Assert.HasCount(2, held, "a hold never removes an update");
+        Assert.AreEqual(CeOwnerHold.Pinned, held[0].Hold);
+        Assert.AreEqual(CeOwnerHold.None, held[1].Hold);
+        CeCheckResult result = CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = held }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Fail, result.Outcome, "pinned and overdue still fails");
+        CePatchClockRow row = CeReadinessPresenter.PatchClock(held, Now, CultureInfo.GetCultureInfo("en-GB"), TimeZoneInfo.Utc)[0];
+        Assert.AreEqual("Pinned by you. It still counts for Cyber Essentials.", row.OwnerHold);
+    }
+
+    private static UpdateIntelligenceItem Item(string key, UpdateIntelligenceStatus status, string source, string package) =>
+        new(key, status, new PackageMapping(source, package, "1", MappingConfidence.High, MappingOrigin.Automatic, "", false, [],
+            new VersionComparisonResult(VersionComparisonOutcome.Newer, default)), "");
 
     [TestMethod]
     [TestCategory("FR-CE-04")]
@@ -125,20 +157,24 @@ public sealed class CyberEssentialsPresentationTests
     {
         CeOutstandingUpdate[] waiting =
         [
-            new("winget", "A", "Firefox", "146.0", "146.0.1", Now.AddDays(-4)),
-            new("winget", "B", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16)),
-            new("winget", "C", "7-Zip", null, "25.01", Now.AddDays(-13))
+            new("winget", "A", "Firefox", "146.0", "146.0.1", Now.AddDays(-4), Day(-4)),
+            new("winget", "B", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16), Day(-16)),
+            new("winget", "C", "7-Zip", null, "25.01", Now.AddDays(-13), Day(-13)),
+            new("winget", "D", "Notepad++", "8.7", "8.8", Now.AddDays(-2))
         ];
         IReadOnlyList<CePatchClockRow> rows = CeReadinessPresenter.PatchClock(waiting, Now, CultureInfo.GetCultureInfo("en-GB"), TimeZoneInfo.Utc);
         CollectionAssert.AreEqual(ClockOrder, rows.Select(row => row.Name).ToArray());
-        Assert.AreEqual("Overdue by 2 days", rows[0].Due);
+        Assert.AreEqual("Overdue by 3 days", rows[0].Due);
         Assert.AreEqual(StatusTone.Critical, rows[0].Tone);
-        Assert.AreEqual("Due tomorrow", rows[1].Due);
+        Assert.AreEqual("Due today", rows[1].Due);
         Assert.AreEqual(StatusTone.Attention, rows[1].Tone);
         Assert.AreEqual("Update to 25.01", rows[1].Versions);
-        Assert.AreEqual("Due in 10 days", rows[2].Due);
+        Assert.AreEqual("Due in 9 days", rows[2].Due);
+        Assert.AreEqual(CeReadinessPresenter.AgeUnknownText, rows[3].Due, "no release date: never 'due in'");
+        Assert.AreEqual(StatusTone.Attention, rows[3].Tone);
+        Assert.AreEqual("First seen 6 December 2026", rows[3].Since);
         Assert.AreEqual("3.0.20 to 3.0.21", rows[0].Versions);
-        Assert.AreEqual("First seen 22 November 2026", rows[0].FirstSeen);
+        Assert.AreEqual("Released 22 November 2026", rows[0].Since);
     }
 
     [TestMethod]

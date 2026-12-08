@@ -6,23 +6,72 @@ namespace PCSteward.Domain;
 /// <summary>
 /// FR-CE-04: an app update that is still waiting, with when PC Steward first saw it. <see cref="FirstSeenUtc"/> is the first
 /// successful check that offered an update for the package, kept while any update stays waiting, so a newer release never resets
-/// the clock on an older unpatched one.
+/// the clock on an older unpatched one. <see cref="ReleasedOn"/> (FR-CE-04a) is the release date the WinGet source gives for the
+/// version first seen, where it gives one.
 /// </summary>
-public sealed record CeOutstandingUpdate(string SourceId, string PackageId, string Name, string? InstalledVersion, string AvailableVersion, DateTimeOffset FirstSeenUtc);
+public sealed record CeOutstandingUpdate(string SourceId, string PackageId, string Name, string? InstalledVersion, string AvailableVersion, DateTimeOffset FirstSeenUtc, DateOnly? ReleasedOn = null)
+{
+    /// <summary>
+    /// Whether the owner pinned, ignored or skipped this app's update in PC Steward. It never takes the update off the clock: a
+    /// held update still counts for Cyber Essentials, and the page and report say who held it.
+    /// </summary>
+    public CeOwnerHold Hold { get; init; }
+
+    /// <summary>
+    /// When the 14 days start: the start (UTC) of the release date if it is known, otherwise first seen. A release date can only
+    /// bring the deadline forward (the earlier of the two is used), so a wrong date never gives the owner more time.
+    /// </summary>
+    public DateTimeOffset ClockStartUtc => CeReleaseDates.Usable(ReleasedOn, FirstSeenUtc) is { } released &&
+        new DateTimeOffset(released.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) is var start && start < FirstSeenUtc
+            ? start
+            : FirstSeenUtc;
+
+    /// <summary>
+    /// Whether the release date is known. Without it, first seen only says the update is at least that old, so the clock can show
+    /// an update is overdue but never that it is within 14 days (<see cref="CePatchState.AgeUnknown"/>).
+    /// </summary>
+    public bool CountsFromRelease => CeReleaseDates.Usable(ReleasedOn, FirstSeenUtc) is not null;
+}
+
+/// <summary>FR-CE-04a: which release dates the 14-day clock may use.</summary>
+public static class CeReleaseDates
+{
+    /// <summary>Dates before this are treated as wrong (WinGet's first release was 2020; this leaves room for older manifests).</summary>
+    public static readonly DateOnly Earliest = new(2000, 1, 1);
+
+    /// <summary>
+    /// The release date if it is plausible: not before <see cref="Earliest"/> and not after the day PC Steward first saw the
+    /// update (an update can't be seen before it is released, so a later date is wrong). Otherwise null: the age is unknown.
+    /// </summary>
+    public static DateOnly? Usable(DateOnly? releasedOn, DateTimeOffset firstSeenUtc) =>
+        releasedOn is { } date && date >= Earliest && date <= DateOnly.FromDateTime(firstSeenUtc.UtcDateTime) ? date : null;
+}
+
+/// <summary>A decision the owner made in PC Steward to hold back an app's update.</summary>
+public enum CeOwnerHold
+{
+    None,
+    Pinned,
+    Ignored,
+    Skipped
+}
 
 /// <summary>Where a waiting update stands against the 14-day limit.</summary>
 public enum CePatchState
 {
     InTime,
     DueSoon,
-    Overdue
+    Overdue,
+    /// <summary>FR-CE-04a: no release date and first seen within 14 days, so it may already be overdue. The owner confirms it.</summary>
+    AgeUnknown
 }
 
 /// <summary>
 /// FR-CE-04 (ADR-036 amendment 1): Cyber Essentials' 14-day rule for app updates. The scheme requires high-risk and critical
 /// updates within 14 days of release and treats an update whose maker gives no severity as critical; WinGet gives no severity, so
-/// every waiting update is held to 14 days. PC Steward can only count from when it first saw the update, which is never before
-/// its release, so the real deadline may be earlier; the page says so.
+/// every waiting update is held to 14 days. The clock counts from the release date WinGet gives for the version first seen
+/// (FR-CE-04a). Without one, first seen (never before release) can prove an update overdue but not in time: it is
+/// <see cref="CePatchState.AgeUnknown"/>, for the owner to confirm.
 /// </summary>
 public static class CePatchClock
 {
@@ -34,7 +83,7 @@ public static class CePatchClock
     public static DateTimeOffset Deadline(CeOutstandingUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        return update.FirstSeenUtc + Window;
+        return update.ClockStartUtc + Window;
     }
 
     /// <summary>Whole days left before the deadline (0 on its last day), or negative days past it.</summary>
@@ -44,7 +93,9 @@ public static class CePatchClock
     public static CePatchState State(CeOutstandingUpdate update, DateTimeOffset nowUtc)
     {
         TimeSpan left = Deadline(update) - nowUtc;
-        return left < TimeSpan.Zero ? CePatchState.Overdue : left <= DueSoonWithin ? CePatchState.DueSoon : CePatchState.InTime;
+        return left < TimeSpan.Zero ? CePatchState.Overdue
+            : !update.CountsFromRelease ? CePatchState.AgeUnknown
+            : left <= DueSoonWithin ? CePatchState.DueSoon : CePatchState.InTime;
     }
 
     /// <summary>
@@ -66,8 +117,11 @@ public static class CePatchClock
     }
 }
 
-/// <summary>One installed app as the latest scan listed it.</summary>
-public sealed record CeInstalledApp(string Name, string? Version);
+/// <summary>
+/// One installed app as the latest scan listed it. <see cref="NoUpdateSource"/>: no update source identifies it, so PC Steward
+/// can't tell whether an update is waiting for it.
+/// </summary>
+public sealed record CeInstalledApp(string Name, string? Version, bool NoUpdateSource = false);
 
 /// <summary>A product whose maker has stopped security updates, matched by its installed name (and version, where the name has none).</summary>
 public sealed record CeEndOfLifeEntry(string Product, string NamePattern, string? VersionPattern, DateOnly EndOfSupport)

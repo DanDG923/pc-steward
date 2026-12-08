@@ -11,11 +11,18 @@ namespace PCSteward.Persistence.Sqlite;
 /// it stays waiting (a newer release doesn't reset it), and removed when a saved check of that source no longer offers one. Clear
 /// source metadata removes every row.
 /// </summary>
-public sealed partial class SqliteDatabase : ICeUpdateClockReader
+public sealed partial class SqliteDatabase : ICeUpdateClockReader, ICeReleaseDateStore
 {
+    /// <summary>
+    /// FR-CE-04a: <c>ce_release_dates</c> holds the release date a source gave for one package version, or null when it gave none,
+    /// so each version is asked about once. Rows go when their package's update is installed, and with Clear source metadata.
+    /// </summary>
     private static Task CreateCeUpdateClockSchemaAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken cancellationToken) =>
-        ExecuteAsync(connection, "CREATE TABLE IF NOT EXISTS ce_update_first_seen (source_id TEXT NOT NULL, package_id TEXT NOT NULL, first_seen_at TEXT NOT NULL, first_seen_version TEXT NOT NULL, PRIMARY KEY(source_id, package_id));",
+        ExecuteAsync(connection, "CREATE TABLE IF NOT EXISTS ce_update_first_seen (source_id TEXT NOT NULL, package_id TEXT NOT NULL, first_seen_at TEXT NOT NULL, first_seen_version TEXT NOT NULL, PRIMARY KEY(source_id, package_id)); " +
+            "CREATE TABLE IF NOT EXISTS ce_release_dates (source_id TEXT NOT NULL, package_id TEXT NOT NULL, version TEXT NOT NULL, released_on TEXT, checked_at TEXT NOT NULL, PRIMARY KEY(source_id, package_id, version));",
             cancellationToken, transaction);
+
+    private const string ClockVersion = "COALESCE(f.first_seen_version, c.available_version)";
 
     /// <summary>The source's last saved check before this one, and the packages it offered updates for.</summary>
     private sealed record CePreviousCheck(DateTimeOffset? CheckedAt, IReadOnlySet<string> Outstanding);
@@ -69,7 +76,7 @@ public sealed partial class SqliteDatabase : ICeUpdateClockReader
         }
 
         foreach (string package in settled)
-            await ExecuteAsync(connection, "DELETE FROM ce_update_first_seen WHERE source_id = $source AND package_id = $package;", cancellationToken, transaction, ("$source", source), ("$package", package));
+            await ExecuteAsync(connection, "DELETE FROM ce_update_first_seen WHERE source_id = $source AND package_id = $package; DELETE FROM ce_release_dates WHERE source_id = $source AND package_id = $package;", cancellationToken, transaction, ("$source", source), ("$package", package));
     }
 
     public async Task<IReadOnlyList<CeOutstandingUpdate>> GetCeOutstandingUpdatesAsync(CancellationToken cancellationToken)
@@ -78,8 +85,10 @@ public sealed partial class SqliteDatabase : ICeUpdateClockReader
         await connection.OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         // A waiting update with no first-seen row (saved before V3 recorded one) is dated from its source's last saved check.
-        command.CommandText = "SELECT c.source_id, c.package_id, c.display_name, c.installed_version, c.available_version, COALESCE(f.first_seen_at, s.last_success_at), c.connector_semantics " +
+        // FR-CE-04a: the release date is the one saved for the version first seen (or, with no first-seen row, the version offered now).
+        command.CommandText = "SELECT c.source_id, c.package_id, c.display_name, c.installed_version, c.available_version, COALESCE(f.first_seen_at, s.last_success_at), c.connector_semantics, r.released_on " +
             "FROM source_package_cache c JOIN source_snapshots s ON s.source_id = c.source_id LEFT JOIN ce_update_first_seen f ON f.source_id = c.source_id AND f.package_id = c.package_id " +
+            "LEFT JOIN ce_release_dates r ON r.source_id = c.source_id AND r.package_id = c.package_id AND r.version = " + ClockVersion + " " +
             "WHERE c.available_version IS NOT NULL ORDER BY 6, c.display_name;";
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         List<CeOutstandingUpdate> updates = [];
@@ -91,9 +100,47 @@ public sealed partial class SqliteDatabase : ICeUpdateClockReader
             if (!DateTimeOffset.TryParse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset firstSeen)) continue;
             SourcePackageRecord cached = new(reader.GetString(0), reader.GetString(1), reader.GetString(2), null, installed, available, "", "", null, ConnectorSemantics(reader.GetValue(6)));
             if (!CePatchClock.IsOutstanding(cached)) continue;
-            updates.Add(new(cached.SourceId, cached.PackageId, cached.DisplayName, installed, available, firstSeen));
+            updates.Add(new(cached.SourceId, cached.PackageId, cached.DisplayName, installed, available, firstSeen, ReleasedOn(reader, 7)));
         }
 
         return updates;
     }
+
+    public async Task<IReadOnlyList<CeReleaseDateRequest>> GetCeReleaseDatesToReadAsync(CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = new(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT c.source_id, c.package_id, c.installed_version, c.available_version, c.connector_semantics, " + ClockVersion + " " +
+            "FROM source_package_cache c JOIN source_snapshots s ON s.source_id = c.source_id LEFT JOIN ce_update_first_seen f ON f.source_id = c.source_id AND f.package_id = c.package_id " +
+            "LEFT JOIN ce_release_dates r ON r.source_id = c.source_id AND r.package_id = c.package_id AND r.version = " + ClockVersion + " " +
+            "WHERE c.available_version IS NOT NULL AND r.package_id IS NULL ORDER BY COALESCE(f.first_seen_at, s.last_success_at), c.package_id;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        List<CeReleaseDateRequest> requests = [];
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            SourcePackageRecord cached = new(reader.GetString(0), reader.GetString(1), "", null, reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3), "", "", null, ConnectorSemantics(reader.GetValue(4)));
+            if (CePatchClock.IsOutstanding(cached)) requests.Add(new(cached.SourceId, cached.PackageId, reader.GetString(5)));
+        }
+
+        return requests;
+    }
+
+    public async Task SaveCeReleaseDatesAsync(IReadOnlyList<CeReleaseDateAnswer> answers, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(answers);
+        await using SqliteConnection connection = new(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction();
+        foreach (CeReleaseDateAnswer answer in answers)
+            await ExecuteAsync(connection, "INSERT INTO ce_release_dates(source_id,package_id,version,released_on,checked_at) VALUES ($source,$package,$version,$released,$checked) " +
+                "ON CONFLICT(source_id,package_id,version) DO UPDATE SET released_on = excluded.released_on, checked_at = excluded.checked_at;", cancellationToken, transaction,
+                ("$source", answer.Request.SourceId), ("$package", answer.Request.PackageId), ("$version", answer.Request.Version),
+                ("$released", answer.ReleasedOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$checked", answer.CheckedAtUtc));
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>Storage is untrusted: anything but an exact <c>yyyy-MM-dd</c> date reads as no date.</summary>
+    private static DateOnly? ReleasedOn(SqliteDataReader reader, int column) =>
+        !reader.IsDBNull(column) && DateOnly.TryParseExact(reader.GetString(column), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date) ? date : null;
 }
