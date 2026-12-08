@@ -29,6 +29,7 @@ public sealed partial class WindowsPlatformTargetTests
         "src/PCSteward.Inventory.Windows/PCSteward.Inventory.Windows.csproj",
         "src/PCSteward.Provider.Chocolatey/PCSteward.Provider.Chocolatey.csproj",
         "src/PCSteward.Provider.WinGet/PCSteward.Provider.WinGet.csproj",
+        "src/PCSteward.Readiness.Windows/PCSteward.Readiness.Windows.csproj",
         "src/PCSteward.ScheduledHost/PCSteward.ScheduledHost.csproj",
         "src/PCSteward.Scheduling.Windows/PCSteward.Scheduling.Windows.csproj",
         "src/PCSteward.SelfUpdate/PCSteward.SelfUpdate.csproj",

@@ -1,0 +1,237 @@
+using System.Globalization;
+using PCSteward.Domain;
+
+namespace PCSteward.Application;
+
+/// <summary>
+/// FR-CE-01 (ADR-036): reads this PC's security settings for the Cyber Essentials readiness check. Reading never changes a
+/// setting, never asks for administrator permission and never uses the network. A group that can't be read is left null.
+/// </summary>
+public interface ICeDeviceFactsSource
+{
+    Task<CeDeviceFacts> ReadAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>One check as shown: its title, what was found, how to fix it, and the page in PC Steward that helps, if any.</summary>
+public sealed record CeCheckRow(CeCheckId Id, CeCheckOutcome Outcome, string Title, string Finding, string? HowToFix, string OutcomeLabel, string Glyph, StatusTone Tone, ShellPage? OpenPage);
+
+/// <summary>One of the five controls with its checks.</summary>
+public sealed record CeControlSection(CeControl Control, string Title, string Description, IReadOnlyList<CeCheckRow> Checks);
+
+/// <summary>Everything the Cyber Essentials page shows after a check.</summary>
+public sealed record CeReadinessPresentation(string Headline, string Summary, string Glyph, StatusTone Tone, int Passed, int Failed, int ToReview, int NotRead, IReadOnlyList<CeControlSection> Sections);
+
+/// <summary>
+/// FR-CE-01–03 (ADR-036): the Cyber Essentials page's words. It turns the readiness rules' results into plain sentences, grouped by
+/// the five controls, with the failures first in each group. The page is a self-check: it says so, and it never claims the PC is
+/// certified.
+/// </summary>
+public static class CeReadinessPresenter
+{
+    public const string Title = "Cyber Essentials";
+    public const string PageDescription = "Checks this PC against the five Cyber Essentials controls. Checking only reads settings: nothing is changed and nothing leaves this PC.";
+    public const string CheckLabel = "Check this PC";
+    public const string CheckAgainLabel = "Check again";
+    public const string CheckHelp = "(reads settings; changes nothing)";
+    public const string CheckingText = "Checking this PC's settings…";
+    public const string Disclaimer = "This is a self-check to help you prepare. Only an assessment by a certification body can certify you, and Cyber Essentials covers every device and online service your organisation uses, not just this PC.";
+    public const string RequirementsVersion = "Checks follow the Cyber Essentials Requirements for IT Infrastructure v3.3 (the Danzell question set, from April 2026).";
+
+    public static CeReadinessPresentation Build(IReadOnlyList<CeCheckResult> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        int failed = results.Count(result => result.Outcome == CeCheckOutcome.Fail);
+        int review = results.Count(result => result.Outcome == CeCheckOutcome.Review);
+        int unknown = results.Count(result => result.Outcome == CeCheckOutcome.Unknown);
+        int passed = results.Count(result => result.Outcome == CeCheckOutcome.Pass);
+
+        (string headline, string glyph, StatusTone tone) = (failed, unknown, review) switch
+        {
+            ( > 0, _, _) => (Count(failed, "check needs fixing", "checks need fixing"), "", StatusTone.Critical),
+            (0, > 0, _) => (Count(unknown, "setting couldn't be read", "settings couldn't be read"), "", StatusTone.Attention),
+            (0, 0, > 0) => ("Nothing to fix. " + Count(review, "item needs you to confirm it", "items need you to confirm them"), "", StatusTone.Information),
+            _ => ("Every check passed", "", StatusTone.Success)
+        };
+        string summary = string.Join(" · ", new[]
+        {
+            Plural(passed, "passed", "passed"),
+            failed > 0 ? Plural(failed, "to fix", "to fix") : null,
+            review > 0 ? Plural(review, "to confirm", "to confirm") : null,
+            unknown > 0 ? Plural(unknown, "not read", "not read") : null
+        }.Where(part => part is not null));
+
+        CeControlSection[] sections = [.. Enum.GetValues<CeControl>().Select(control => new CeControlSection(control, ControlTitle(control), ControlDescription(control),
+            [.. results.Where(result => result.Control == control).OrderBy(result => Rank(result.Outcome)).ThenBy(result => result.Id).Select(Row)]))];
+        return new(headline, summary, glyph, tone, passed, failed, review, unknown, sections);
+    }
+
+    public static string ControlTitle(CeControl control) => control switch
+    {
+        CeControl.Firewalls => "Firewalls",
+        CeControl.SecureConfiguration => "Secure configuration",
+        CeControl.SecurityUpdateManagement => "Security update management",
+        CeControl.UserAccessControl => "User access control",
+        CeControl.MalwareProtection => "Malware protection",
+        _ => throw new ArgumentOutOfRangeException(nameof(control))
+    };
+
+    public static string ControlDescription(CeControl control) => control switch
+    {
+        CeControl.Firewalls => "A firewall must be on and block connections in from the internet unless you've allowed them.",
+        CeControl.SecureConfiguration => "Remove what isn't needed, turn off auto-run, and make sure the PC can't be guessed into.",
+        CeControl.SecurityUpdateManagement => "Software must still get security updates, and high-risk and critical updates must be installed within 14 days of release.",
+        CeControl.UserAccessControl => "Use a standard account day to day, keep administrator rights for admin work, and use multi-factor authentication online.",
+        CeControl.MalwareProtection => "Anti-malware must be on, kept up to date, check files when they're opened, and block known-bad websites.",
+        _ => throw new ArgumentOutOfRangeException(nameof(control))
+    };
+
+    public static string CheckTitle(CeCheckId id) => id switch
+    {
+        CeCheckId.FirewallOn => "Firewall is on",
+        CeCheckId.FirewallBlocksInbound => "Incoming connections are blocked by default",
+        CeCheckId.AutoPlayOff => "AutoPlay is off",
+        CeCheckId.BuiltInAccountsOff => "Guest and built-in Administrator accounts are off",
+        CeCheckId.LocalAccountsNeeded => "Every account on this PC is still needed",
+        CeCheckId.UnlockLockout => "Sign-in locks after 10 wrong attempts or fewer",
+        CeCheckId.WindowsSupported => "Windows still gets security updates",
+        CeCheckId.WindowsAutomaticUpdates => "Windows updates install automatically",
+        CeCheckId.AppUpdatesInstalled => "App updates are installed",
+        CeCheckId.UnsupportedSoftwareRemoved => "No software its maker has stopped supporting",
+        CeCheckId.DailyAccountNotAdministrator => "Your everyday account isn't an administrator",
+        CeCheckId.UacOn => "User Account Control is on",
+        CeCheckId.OnlineServicesMfa => "Online services use multi-factor authentication",
+        CeCheckId.MalwareProtectionOn => "Anti-malware is on and up to date",
+        CeCheckId.WebProtectionOn => "Known-bad websites are blocked",
+        _ => throw new ArgumentOutOfRangeException(nameof(id))
+    };
+
+    public static CeCheckRow Row(CeCheckResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        (string label, string glyph, StatusTone tone) = result.Outcome switch
+        {
+            CeCheckOutcome.Pass => ("Passed", "", StatusTone.Success),
+            CeCheckOutcome.Fail => ("Fix needed", "", StatusTone.Critical),
+            CeCheckOutcome.Review => ("Confirm", "", StatusTone.Information),
+            _ => ("Not read", "", StatusTone.Attention)
+        };
+        string? fix = result.Outcome is CeCheckOutcome.Pass ? null : HowToFix(result);
+        ShellPage? open = result.Id is CeCheckId.AppUpdatesInstalled && result.Outcome is not CeCheckOutcome.Pass ? ShellPage.Updates : null;
+        return new(result.Id, result.Outcome, CheckTitle(result.Id), Finding(result), fix, label, glyph, tone, open);
+    }
+
+    /// <summary>What was found, in one or two plain sentences.</summary>
+    public static string Finding(CeCheckResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        IReadOnlyList<string> s = result.Subjects;
+        string First() => s.Count > 0 ? s[0] : "";
+        string Second() => s.Count > 1 ? s[1] : "";
+        return result.Reason switch
+        {
+            CeReason.NotRead when s.Count > 0 => $"PC Steward couldn't read this for: {List(s)}.",
+            CeReason.NotRead => "PC Steward couldn't read this setting just now.",
+            CeReason.AllProfilesOn => "Windows Firewall is on for domain, private and public networks.",
+            CeReason.ProfilesOff => $"Windows Firewall is off for {List(s)} networks.",
+            CeReason.ThirdPartyFirewall => $"Windows reports another firewall is on: {List(s)}.",
+            CeReason.AllProfilesBlockInbound => "Connections in that you haven't allowed are blocked on every network type.",
+            CeReason.ProfilesAllowInbound => $"Windows Firewall lets connections in by default on {List(s)} networks.",
+            CeReason.AutoPlayDisabled => "AutoPlay is turned off, so nothing runs by itself when a drive or disc is inserted.",
+            CeReason.AutoPlayEnabled => "AutoPlay is on. Cyber Essentials asks for auto-run to be turned off.",
+            CeReason.BuiltInAccountsDisabled => "The Guest and built-in Administrator accounts are turned off.",
+            CeReason.GuestEnabled => $"The Guest account ({First()}) is turned on.",
+            CeReason.BuiltInAdministratorEnabled => $"The built-in Administrator account ({First()}) is turned on. Its name is well known and Windows doesn't lock it after wrong passwords.",
+            CeReason.GuestAndBuiltInAdministratorEnabled => $"The Guest ({First()}) and built-in Administrator ({Second()}) accounts are turned on.",
+            CeReason.OnlyThisAccount => "Your account is the only one turned on.",
+            CeReason.OtherAccountsEnabled => $"Other accounts are turned on: {List(s)}. Check each one is still used.",
+            CeReason.LockoutWithinTen => $"An account locks after {First()} wrong sign-in attempts.",
+            CeReason.LockoutNever => "Accounts never lock, however many wrong passwords are tried.",
+            CeReason.LockoutAboveTen => $"An account locks only after {First()} wrong attempts. Cyber Essentials allows 10 at most.",
+            CeReason.WindowsInSupport => $"Windows 11 {First()} gets security updates until {DateText(Second())}.",
+            CeReason.WindowsSupportEndsSoon => $"Windows 11 {First()} stops getting security updates on {DateText(Second())}.",
+            CeReason.WindowsOutOfSupport => $"Windows 11 {First()} stopped getting security updates on {DateText(Second())}.",
+            CeReason.WindowsVersionNotKnown => $"PC Steward doesn't know when this version of Windows ({First()}) stops getting security updates.",
+            CeReason.AutomaticUpdatesOn => "Automatic updates aren't turned off or paused.",
+            CeReason.AutomaticUpdatesDisabledByPolicy => "A policy on this PC turns automatic Windows updates off.",
+            CeReason.UpdatesPaused => $"Windows updates are paused until {DateText(First())}.",
+            CeReason.NoAppUpdatesWaiting => "PC Steward's latest check found no app updates waiting.",
+            CeReason.AppUpdatesWaiting => $"{Count(int.Parse(First(), CultureInfo.InvariantCulture), "app update is", "app updates are")} waiting to be installed.",
+            CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet.",
+            CeReason.SoftwareSupportNotTracked => "PC Steward can't tell yet which apps their makers have stopped supporting.",
+            CeReason.DailyAccountStandard => "You're signed in with a standard account.",
+            CeReason.DailyAccountAdministrator => "The account you're signed in with is an administrator.",
+            CeReason.UacEnabled => "User Account Control is on and asks before changes that need an administrator.",
+            CeReason.UacDisabled => "User Account Control is turned off.",
+            CeReason.UacElevatesWithoutPrompt => "User Account Control gives administrators full rights without asking.",
+            CeReason.OnlineServicesNotVisible => "PC Steward can't see your online accounts, such as email, Microsoft 365, cloud storage or banking.",
+            CeReason.ProtectionOnAndCurrent => $"{List(s)} is on and up to date.",
+            CeReason.ProtectionOutOfDate => $"{List(s)} is on but out of date.",
+            CeReason.NoActiveProtection => "Windows doesn't report any anti-malware that is turned on.",
+            CeReason.SmartScreenOffByPolicy => "A policy on this PC turns Microsoft Defender SmartScreen off.",
+            CeReason.SmartScreenNotTurnedOff => "No policy turns SmartScreen off, but PC Steward can't confirm it's on in every browser you use.",
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+    }
+
+    /// <summary>What to do about it. PC Steward changes none of these yet; the steps say where in Windows to do it.</summary>
+    public static string HowToFix(CeCheckResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.Id switch
+        {
+            _ when result.Reason == CeReason.NotRead => "Check again. If it still can't be read, check this setting yourself in Windows Security or Settings.",
+            CeCheckId.FirewallOn => "Open Windows Security > Firewall & network protection and turn the firewall on for each network type.",
+            CeCheckId.FirewallBlocksInbound => "Open Windows Defender Firewall with Advanced Security, choose Windows Defender Firewall Properties, and set Inbound connections to Block for each profile.",
+            CeCheckId.AutoPlayOff => "Open Settings > Bluetooth & devices > AutoPlay and turn off \"Use AutoPlay for all media and devices\".",
+            CeCheckId.BuiltInAccountsOff => "Turn these accounts off unless you use them. If you sign in with the built-in Administrator, create a new account to use instead first.",
+            CeCheckId.LocalAccountsNeeded => "Remove or turn off any account nobody uses, in Settings > Accounts > Other users. If they're all needed, you've confirmed this.",
+            CeCheckId.UnlockLockout => "Set the account lockout threshold to 10 or fewer (Local Security Policy > Account Lockout Policy). Windows Hello PINs are also throttled by the PC's security chip.",
+            CeCheckId.WindowsSupported when result.Reason == CeReason.WindowsVersionNotKnown => "Check Microsoft's Windows lifecycle page for this version, or update to the latest Windows 11 version in Settings > Windows Update.",
+            CeCheckId.WindowsSupported => "Install the latest Windows 11 version from Settings > Windows Update before support ends.",
+            CeCheckId.WindowsAutomaticUpdates => "Open Settings > Windows Update and resume updates. If a policy turns them off, ask whoever manages this PC.",
+            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Check for updates on the Updates page.",
+            CeCheckId.AppUpdatesInstalled => "Install them from the Updates page. High-risk and critical updates must be installed within 14 days of release.",
+            CeCheckId.UnsupportedSoftwareRemoved => "Look through Installed apps and remove anything its maker no longer updates, such as old versions of apps that have a newer edition.",
+            CeCheckId.DailyAccountNotAdministrator => "Create a separate administrator account for admin tasks, then change your everyday account to a standard user in Settings > Accounts > Other users. Don't read email or browse the web as an administrator.",
+            CeCheckId.UacOn => "Turn User Account Control back on: search for \"Change User Account Control settings\" and choose one of the top three levels. Then restart.",
+            CeCheckId.OnlineServicesMfa => "Turn on multi-factor authentication (two-step verification) for every online service your organisation uses. Cyber Essentials gives no credit for some services and not others.",
+            CeCheckId.MalwareProtectionOn => "Open Windows Security > Virus & threat protection, turn real-time protection on, and choose Check for updates under Protection updates.",
+            CeCheckId.WebProtectionOn when result.Reason == CeReason.SmartScreenOffByPolicy => "Ask whoever manages this PC to stop turning SmartScreen off, or use browser protection that blocks malicious sites.",
+            CeCheckId.WebProtectionOn => "Open Windows Security > App & browser control > Reputation-based protection and check that \"SmartScreen for Microsoft Edge\" and \"Check apps and files\" are on.",
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+    }
+
+    /// <summary>Text for the page's footer line: when the shown results were read.</summary>
+    public static string CheckedAtText(DateTimeOffset checkedAt, CultureInfo culture, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        ArgumentNullException.ThrowIfNull(zone);
+        DateTimeOffset local = TimeZoneInfo.ConvertTime(checkedAt, zone);
+        return "Checked " + local.ToString("d MMMM yyyy 'at' HH:mm", culture) + ". Results aren't saved; check again after changing a setting.";
+    }
+
+    private static int Rank(CeCheckOutcome outcome) => outcome switch
+    {
+        CeCheckOutcome.Fail => 0,
+        CeCheckOutcome.Unknown => 1,
+        CeCheckOutcome.Review => 2,
+        _ => 3
+    };
+
+    private static string DateText(string isoDate) =>
+        DateOnly.TryParseExact(isoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+            ? date.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)
+            : isoDate;
+
+    private static string List(IReadOnlyList<string> items) => items.Count switch
+    {
+        0 => "",
+        1 => items[0],
+        _ => string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1]
+    };
+
+    private static string Count(int count, string one, string many) => count.ToString("N0", CultureInfo.CurrentCulture) + " " + (count == 1 ? one : many);
+
+    private static string? Plural(int count, string one, string many) => Count(count, one, many);
+}

@@ -1,0 +1,57 @@
+# PC Steward V3 — Cyber Essentials Plus readiness
+
+**Planning status:** Owner-approved plan, 2026-12-08. V3 is developed on the long-lived `v3/ce-plus` branch, cut from `phase/4-beta` (0.1.22). V2 keeps releasing from `phase/4-beta`, and V2 fixes can be merged into `v3/ce-plus`. Decision record: [ADR-036](../adr/ADR-036-CYBER-ESSENTIALS-READINESS.md).
+
+## Objective
+
+Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Essentials Plus (CE+): **prove** where the PC stands against the five technical controls, and **remediate** what fails. The scheme's current baseline is the NCSC *Requirements for IT Infrastructure* v3.3 with IASME's Danzell question set (from April 2026). Under it, missing high-risk or critical updates beyond 14 days is an automatic fail, and a CE+ assessor who finds unpatched devices has to test extra ones as well.
+
+## Owner decisions (2026-12-08)
+
+- Scope: a pilot on the owner's own PC, possibly a public UK tool later. One PC; supporting more than one PC comes after the pilot.
+- Purpose: prove compliance **and** remediate findings.
+- Controls: all five (firewalls, secure configuration, security update management, user access control, malware protection).
+- No certificate or assessment date yet.
+- Constraints: local-first, account-free; WinGet stays the update route.
+
+## Plan
+
+| Step | Deliverable | Requirements |
+|---|---|---|
+| 1 | Read-only readiness check: a Cyber Essentials page that checks this PC against the five controls, with a plain finding and how to fix it in Windows | `FR-CE-01`, `FR-CE-02`, `FR-CE-03` |
+| 2 | The 14-day patch clock: when each update was first seen, days left, no severity treated as critical, out-of-support software flagged, links to the WinGet update | `FR-CE-04` (planned) |
+| 3 | Confirmed one-click fixes for settings findings through the existing elevated helper, re-checked afterwards; risky ones (such as removing the owner's admin rights) are guided only | `FR-CE-05` (planned) |
+| 4 | Dated evidence report mapping every check and fix to its question-set control | `FR-CE-06` (planned) |
+
+## Requirements
+
+- **`FR-CE-01`** Readiness check. Reads this PC's settings, unelevated, with no network use and no change to any setting. It evaluates 15 checks across the five controls. Each check is Pass, Fail, Review (PC Steward can't decide it from this PC, such as MFA on online services) or Unknown (couldn't be read). A setting that couldn't be read is never a pass.
+- **`FR-CE-02`** Windows lifecycle. Each listed Windows 11 build has its end-of-security-updates date, by edition family: Home/Pro 24 months, Enterprise/Education 36 months. A build or edition that isn't listed, such as LTSC or Server, is Review and is never guessed. A version within 60 days of its end date is Review.
+- **`FR-CE-03`** Self-check, not certification. The page says it is a self-check, that only a certification body certifies, and that Cyber Essentials covers every in-scope device and service. Step 1 saves no results.
+- **`FR-CE-04–06`** Planned, see the table above. Each will be specified before it is built.
+
+## Checks in step 1
+
+| Control | Check | Fails when |
+|---|---|---|
+| Firewalls | Firewall is on | Any Windows Firewall profile is off and no other firewall is reported on |
+| Firewalls | Incoming blocked by default | Any profile's default inbound action is Allow |
+| Secure configuration | AutoPlay is off | Neither `NoDriveTypeAutoRun` = 0xFF (machine or user) nor the user's `DisableAutoplay` = 1 |
+| Secure configuration | Guest and built-in Administrator are off | Either is enabled |
+| Secure configuration | Every account is still needed | Review: lists other enabled local accounts |
+| Secure configuration | Sign-in locks after 10 wrong attempts or fewer | The lockout threshold is 0 (never) or above 10 |
+| Security update management | Windows still gets security updates | The build is past its end date (`FR-CE-02`) |
+| Security update management | Windows updates install automatically | `NoAutoUpdate` policy, or updates paused into the future |
+| Security update management | App updates are installed | Review while updates wait (the 14-day clock is step 2); Unknown before any check |
+| Security update management | No unsupported software | Review: not tracked until step 2 |
+| User access control | Everyday account isn't an administrator | The signed-in account is in Administrators, even if UAC keeps it unelevated |
+| User access control | UAC is on | `EnableLUA` = 0 or `ConsentPromptBehaviorAdmin` = 0 |
+| User access control | Online services use MFA | Always Review |
+| Malware protection | Anti-malware is on and up to date | No product that Security Center reports is both on and current |
+| Malware protection | Known-bad websites are blocked | A policy turns SmartScreen off; otherwise Review |
+
+## Limits
+
+- The requirement wording was checked against secondary sources (IASME guidance, certification-body summaries). The NCSC v3.3 document couldn't be fetched from the build environment, so the owner should check the wording against it.
+- Security Center's `productState` bits aren't documented by Microsoft, but they are widely used. Windows Server has no Security Center, so the malware checks there are Unknown.
+- The Windows lifecycle dates are compiled in and need updating with each feature update.

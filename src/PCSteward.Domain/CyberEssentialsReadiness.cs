@@ -1,0 +1,401 @@
+namespace PCSteward.Domain;
+
+/// <summary>FR-CE-01 (ADR-036): the five Cyber Essentials technical controls, in the order the requirements list them.</summary>
+public enum CeControl
+{
+    Firewalls,
+    SecureConfiguration,
+    SecurityUpdateManagement,
+    UserAccessControl,
+    MalwareProtection
+}
+
+/// <summary>
+/// FR-CE-01: what one check found. <see cref="Review"/> means PC Steward can't decide it from this PC alone (for example
+/// multi-factor authentication on online services) and the owner has to confirm it. <see cref="Unknown"/> means the setting
+/// couldn't be read; it is never counted as a pass.
+/// </summary>
+public enum CeCheckOutcome
+{
+    Pass,
+    Fail,
+    Review,
+    Unknown
+}
+
+/// <summary>FR-CE-01: every readiness check. The order here is the order shown.</summary>
+public enum CeCheckId
+{
+    FirewallOn,
+    FirewallBlocksInbound,
+    AutoPlayOff,
+    BuiltInAccountsOff,
+    LocalAccountsNeeded,
+    UnlockLockout,
+    WindowsSupported,
+    WindowsAutomaticUpdates,
+    AppUpdatesInstalled,
+    UnsupportedSoftwareRemoved,
+    DailyAccountNotAdministrator,
+    UacOn,
+    OnlineServicesMfa,
+    MalwareProtectionOn,
+    WebProtectionOn
+}
+
+/// <summary>FR-CE-01: why a check has its outcome. The Application layer turns each reason into plain words.</summary>
+public enum CeReason
+{
+    NotRead,
+    AllProfilesOn,
+    ProfilesOff,
+    ThirdPartyFirewall,
+    AllProfilesBlockInbound,
+    ProfilesAllowInbound,
+    AutoPlayDisabled,
+    AutoPlayEnabled,
+    BuiltInAccountsDisabled,
+    GuestEnabled,
+    BuiltInAdministratorEnabled,
+    GuestAndBuiltInAdministratorEnabled,
+    OnlyThisAccount,
+    OtherAccountsEnabled,
+    LockoutWithinTen,
+    LockoutNever,
+    LockoutAboveTen,
+    WindowsInSupport,
+    WindowsSupportEndsSoon,
+    WindowsOutOfSupport,
+    WindowsVersionNotKnown,
+    AutomaticUpdatesOn,
+    AutomaticUpdatesDisabledByPolicy,
+    UpdatesPaused,
+    NoAppUpdatesWaiting,
+    AppUpdatesWaiting,
+    AppUpdatesNotChecked,
+    SoftwareSupportNotTracked,
+    DailyAccountStandard,
+    DailyAccountAdministrator,
+    UacEnabled,
+    UacDisabled,
+    UacElevatesWithoutPrompt,
+    OnlineServicesNotVisible,
+    ProtectionOnAndCurrent,
+    ProtectionOutOfDate,
+    NoActiveProtection,
+    SmartScreenOffByPolicy,
+    SmartScreenNotTurnedOff
+}
+
+/// <summary>FR-CE-01: one check's result. <see cref="Subjects"/> names what it found (profiles, accounts, products, dates).</summary>
+public sealed record CeCheckResult(CeCheckId Id, CeControl Control, CeCheckOutcome Outcome, CeReason Reason, IReadOnlyList<string> Subjects)
+{
+    public static CeControl ControlOf(CeCheckId id) => id switch
+    {
+        CeCheckId.FirewallOn or CeCheckId.FirewallBlocksInbound => CeControl.Firewalls,
+        CeCheckId.AutoPlayOff or CeCheckId.BuiltInAccountsOff or CeCheckId.LocalAccountsNeeded or CeCheckId.UnlockLockout => CeControl.SecureConfiguration,
+        CeCheckId.WindowsSupported or CeCheckId.WindowsAutomaticUpdates or CeCheckId.AppUpdatesInstalled or CeCheckId.UnsupportedSoftwareRemoved => CeControl.SecurityUpdateManagement,
+        CeCheckId.DailyAccountNotAdministrator or CeCheckId.UacOn or CeCheckId.OnlineServicesMfa => CeControl.UserAccessControl,
+        CeCheckId.MalwareProtectionOn or CeCheckId.WebProtectionOn => CeControl.MalwareProtection,
+        _ => throw new ArgumentOutOfRangeException(nameof(id))
+    };
+}
+
+/// <summary>One Windows Firewall profile as the effective policy reports it. Null fields couldn't be read.</summary>
+public sealed record CeFirewallProfile(string Name, bool? Enabled, bool? BlocksInboundByDefault);
+
+/// <summary>Firewall facts: the three Windows Firewall profiles and any other firewall Windows Security Center reports as on.</summary>
+public sealed record CeFirewallFacts(IReadOnlyList<CeFirewallProfile> Profiles, IReadOnlyList<string>? OtherActiveFirewalls);
+
+/// <summary>
+/// AutoPlay and AutoRun settings exactly as stored: the <c>NoDriveTypeAutoRun</c> policy for the machine and for this user, and this
+/// user's <c>DisableAutoplay</c>. Null means the value isn't set (not that it couldn't be read: then the whole record is null).
+/// </summary>
+public sealed record CeAutoPlayFacts(int? MachineNoDriveTypeAutoRun, int? UserNoDriveTypeAutoRun, int? UserDisableAutoplay);
+
+/// <summary>One local account. <see cref="RelativeId"/> is the last part of its SID (500 is the built-in Administrator, 501 Guest).</summary>
+public sealed record CeLocalAccount(string Name, long RelativeId, bool Enabled, bool IsCurrentUser);
+
+/// <summary>Windows as installed: build number, edition (the registry's <c>EditionID</c>) and the version name such as 25H2.</summary>
+public sealed record CeWindowsFacts(int Build, string? EditionId, string? DisplayVersion);
+
+/// <summary>Windows Update settings that can stop or delay security updates.</summary>
+public sealed record CeWindowsUpdateFacts(bool AutomaticUpdatesDisabledByPolicy, DateTimeOffset? PausedUntilUtc);
+
+/// <summary>One anti-malware product Windows Security Center knows about.</summary>
+public sealed record CeAntimalwareProduct(string Name, bool Enabled, bool UpToDate);
+
+/// <summary>
+/// User access facts: whether the signed-in account is a member of Administrators (even while UAC keeps it unelevated), and the
+/// UAC settings <c>EnableLUA</c> and <c>ConsentPromptBehaviorAdmin</c> as stored (null when not set).
+/// </summary>
+public sealed record CeUserAccessFacts(bool CurrentUserIsAdministrator, int? EnableLua, int? ConsentPromptBehaviorAdmin);
+
+/// <summary>SmartScreen policy values as stored (null when not set): Windows' <c>EnableSmartScreen</c> and Edge's <c>SmartScreenEnabled</c>.</summary>
+public sealed record CeSmartScreenFacts(int? WindowsPolicy, int? EdgePolicy);
+
+/// <summary>
+/// FR-CE-01: everything the readiness check reads from this PC. Each group is null when it couldn't be read, and that group's
+/// checks are then <see cref="CeCheckOutcome.Unknown"/>. Reading never changes anything.
+/// </summary>
+public sealed record CeDeviceFacts
+{
+    public CeFirewallFacts? Firewall { get; init; }
+    public CeAutoPlayFacts? AutoPlay { get; init; }
+    public IReadOnlyList<CeLocalAccount>? LocalAccounts { get; init; }
+    /// <summary>Failed sign-ins before the account locks; 0 means it never locks.</summary>
+    public int? LockoutThreshold { get; init; }
+    public CeWindowsFacts? Windows { get; init; }
+    public CeWindowsUpdateFacts? WindowsUpdate { get; init; }
+    /// <summary>App updates PC Steward's latest check found and that are ready to install; null when no check has run.</summary>
+    public int? AppUpdatesWaiting { get; init; }
+    public CeUserAccessFacts? UserAccess { get; init; }
+    public IReadOnlyList<CeAntimalwareProduct>? Antimalware { get; init; }
+    public CeSmartScreenFacts? SmartScreen { get; init; }
+}
+
+/// <summary>
+/// FR-CE-02: Windows 11 feature updates and the last day each gets security updates. Home and Pro get 24 months, Enterprise and
+/// Education 36 (Microsoft's lifecycle policy). A build that isn't listed, or an LTSC or Server edition, is not guessed.
+/// </summary>
+public static class CeWindowsLifecycle
+{
+    /// <summary>How long before the end of support the check asks the owner to plan the next feature update.</summary>
+    public static readonly TimeSpan EndingSoon = TimeSpan.FromDays(60);
+
+    private static readonly Dictionary<int, Release> Releases = new()
+    {
+        [22000] = new("21H2", new(2023, 10, 10), new(2024, 10, 8)),
+        [22621] = new("22H2", new(2024, 10, 8), new(2025, 10, 14)),
+        [22631] = new("23H2", new(2025, 11, 11), new(2026, 11, 10)),
+        [26100] = new("24H2", new(2026, 10, 13), new(2027, 10, 12)),
+        [26200] = new("25H2", new(2027, 10, 12), new(2028, 10, 10))
+    };
+
+    private sealed record Release(string Version, DateOnly HomePro, DateOnly EnterpriseEducation);
+
+    /// <summary>The last supported day for this build and edition, or null when it isn't known.</summary>
+    public static DateOnly? EndOfSupport(int build, string? editionId)
+    {
+        if (!Releases.TryGetValue(build, out Release? release)) return null;
+        return EditionFamily(editionId) switch
+        {
+            Family.HomePro => release.HomePro,
+            Family.EnterpriseEducation => release.EnterpriseEducation,
+            _ => null
+        };
+    }
+
+    /// <summary>The feature update's name for a listed build, such as 25H2.</summary>
+    public static string? VersionName(int build) => Releases.TryGetValue(build, out Release? release) ? release.Version : null;
+
+    private enum Family { Unknown, HomePro, EnterpriseEducation }
+
+    private static Family EditionFamily(string? editionId)
+    {
+        if (string.IsNullOrWhiteSpace(editionId)) return Family.Unknown;
+        string edition = editionId.Trim();
+        // LTSC ("EnterpriseS", "IoTEnterpriseS") and Server editions have their own lifecycles.
+        if (edition.EndsWith('S') && edition.Contains("Enterprise", StringComparison.OrdinalIgnoreCase)) return Family.Unknown;
+        if (edition.StartsWith("Server", StringComparison.OrdinalIgnoreCase)) return Family.Unknown;
+        if (edition.StartsWith("Core", StringComparison.OrdinalIgnoreCase) || edition.StartsWith("Professional", StringComparison.OrdinalIgnoreCase)) return Family.HomePro;
+        if (edition.Contains("Enterprise", StringComparison.OrdinalIgnoreCase) || edition.StartsWith("Education", StringComparison.OrdinalIgnoreCase)) return Family.EnterpriseEducation;
+        return Family.Unknown;
+    }
+}
+
+/// <summary>
+/// FR-CE-01–03 (ADR-036): the Cyber Essentials readiness rules for one Windows PC. Deterministic and side-effect free: the same
+/// facts and date always give the same results. A setting that couldn't be read is Unknown, never a pass. Checks PC Steward can't
+/// see from this PC are Review. Nothing here changes a setting; fixing is a separate, owner-approved step.
+/// </summary>
+public static class CeReadinessRules
+{
+    /// <summary>Cyber Essentials allows no more than 10 failed attempts before lockout (or throttling to 10 guesses in 5 minutes).</summary>
+    public const int MaximumLockoutThreshold = 10;
+
+    private const long BuiltInAdministratorRid = 500, GuestRid = 501, DefaultAccountRid = 503, DefenderGuardRid = 504;
+
+    public static IReadOnlyList<CeCheckResult> Evaluate(CeDeviceFacts facts, DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return
+        [
+            FirewallOn(facts.Firewall),
+            FirewallBlocksInbound(facts.Firewall),
+            AutoPlayOff(facts.AutoPlay),
+            BuiltInAccountsOff(facts.LocalAccounts),
+            LocalAccountsNeeded(facts.LocalAccounts),
+            UnlockLockout(facts.LockoutThreshold),
+            WindowsSupported(facts.Windows, nowUtc),
+            WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
+            AppUpdatesInstalled(facts.AppUpdatesWaiting),
+            Result(CeCheckId.UnsupportedSoftwareRemoved, CeCheckOutcome.Review, CeReason.SoftwareSupportNotTracked),
+            DailyAccountNotAdministrator(facts.UserAccess),
+            UacOn(facts.UserAccess),
+            Result(CeCheckId.OnlineServicesMfa, CeCheckOutcome.Review, CeReason.OnlineServicesNotVisible),
+            MalwareProtectionOn(facts.Antimalware),
+            WebProtectionOn(facts.SmartScreen)
+        ];
+    }
+
+    internal static CeCheckResult FirewallOn(CeFirewallFacts? firewall)
+    {
+        const CeCheckId id = CeCheckId.FirewallOn;
+        if (firewall is null || firewall.Profiles.Count == 0) return Unknown(id);
+        string[] off = [.. firewall.Profiles.Where(profile => profile.Enabled == false).Select(profile => profile.Name)];
+        string[] unread = [.. firewall.Profiles.Where(profile => profile.Enabled is null).Select(profile => profile.Name)];
+        if (off.Length == 0 && unread.Length == 0) return Result(id, CeCheckOutcome.Pass, CeReason.AllProfilesOn);
+        if (firewall.OtherActiveFirewalls is { Count: > 0 } others) return Result(id, CeCheckOutcome.Pass, CeReason.ThirdPartyFirewall, others);
+        if (off.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.ProfilesOff, off);
+        return Result(id, CeCheckOutcome.Unknown, CeReason.NotRead, unread);
+    }
+
+    internal static CeCheckResult FirewallBlocksInbound(CeFirewallFacts? firewall)
+    {
+        const CeCheckId id = CeCheckId.FirewallBlocksInbound;
+        if (firewall is null || firewall.Profiles.Count == 0) return Unknown(id);
+        if (firewall.OtherActiveFirewalls is { Count: > 0 } others && firewall.Profiles.Any(profile => profile.Enabled != true))
+            return Result(id, CeCheckOutcome.Pass, CeReason.ThirdPartyFirewall, others);
+        string[] allowing = [.. firewall.Profiles.Where(profile => profile.BlocksInboundByDefault == false).Select(profile => profile.Name)];
+        if (allowing.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.ProfilesAllowInbound, allowing);
+        string[] unread = [.. firewall.Profiles.Where(profile => profile.BlocksInboundByDefault is null).Select(profile => profile.Name)];
+        return unread.Length != 0 ? Result(id, CeCheckOutcome.Unknown, CeReason.NotRead, unread) : Result(id, CeCheckOutcome.Pass, CeReason.AllProfilesBlockInbound);
+    }
+
+    /// <summary>
+    /// AutoRun counts as off when the <c>NoDriveTypeAutoRun</c> policy covers every drive type (0xFF) for the machine or this user, or
+    /// when this user has turned AutoPlay off. Windows' default (AutoPlay on, asking what to do) is a fail: Cyber Essentials asks
+    /// for auto-run to be disabled.
+    /// </summary>
+    internal static CeCheckResult AutoPlayOff(CeAutoPlayFacts? autoPlay)
+    {
+        const CeCheckId id = CeCheckId.AutoPlayOff;
+        if (autoPlay is null) return Unknown(id);
+        bool policy = autoPlay.MachineNoDriveTypeAutoRun is { } machine && (machine & 0xFF) == 0xFF
+            || autoPlay.UserNoDriveTypeAutoRun is { } user && (user & 0xFF) == 0xFF;
+        bool userOff = autoPlay.UserDisableAutoplay == 1;
+        return policy || userOff ? Result(id, CeCheckOutcome.Pass, CeReason.AutoPlayDisabled) : Result(id, CeCheckOutcome.Fail, CeReason.AutoPlayEnabled);
+    }
+
+    internal static CeCheckResult BuiltInAccountsOff(IReadOnlyList<CeLocalAccount>? accounts)
+    {
+        const CeCheckId id = CeCheckId.BuiltInAccountsOff;
+        if (accounts is null) return Unknown(id);
+        CeLocalAccount? guest = accounts.FirstOrDefault(account => account.RelativeId == GuestRid && account.Enabled);
+        CeLocalAccount? administrator = accounts.FirstOrDefault(account => account.RelativeId == BuiltInAdministratorRid && account.Enabled);
+        // The built-in Administrator is the one the owner signs in with on some PCs; turning it off then is not a quick fix, but it
+        // is still a finding: it has a well-known name and Windows doesn't lock it out.
+        return (guest, administrator) switch
+        {
+            (null, null) => Result(id, CeCheckOutcome.Pass, CeReason.BuiltInAccountsDisabled),
+            ({ } g, null) => Result(id, CeCheckOutcome.Fail, CeReason.GuestEnabled, [g.Name]),
+            (null, { } a) => Result(id, CeCheckOutcome.Fail, CeReason.BuiltInAdministratorEnabled, [a.Name]),
+            ({ } g, { } a) => Result(id, CeCheckOutcome.Fail, CeReason.GuestAndBuiltInAdministratorEnabled, [g.Name, a.Name])
+        };
+    }
+
+    /// <summary>Every other enabled local account is listed for the owner to confirm someone still needs it.</summary>
+    internal static CeCheckResult LocalAccountsNeeded(IReadOnlyList<CeLocalAccount>? accounts)
+    {
+        const CeCheckId id = CeCheckId.LocalAccountsNeeded;
+        if (accounts is null) return Unknown(id);
+        string[] others = [.. accounts
+            .Where(account => account.Enabled && !account.IsCurrentUser && account.RelativeId is not (BuiltInAdministratorRid or GuestRid or DefaultAccountRid or DefenderGuardRid))
+            .Select(account => account.Name)
+            .Order(StringComparer.CurrentCultureIgnoreCase)];
+        return others.Length == 0 ? Result(id, CeCheckOutcome.Pass, CeReason.OnlyThisAccount) : Result(id, CeCheckOutcome.Review, CeReason.OtherAccountsEnabled, others);
+    }
+
+    internal static CeCheckResult UnlockLockout(int? threshold)
+    {
+        const CeCheckId id = CeCheckId.UnlockLockout;
+        return threshold switch
+        {
+            null or < 0 => Unknown(id),
+            0 => Result(id, CeCheckOutcome.Fail, CeReason.LockoutNever),
+            <= MaximumLockoutThreshold => Result(id, CeCheckOutcome.Pass, CeReason.LockoutWithinTen, [Number(threshold.Value)]),
+            _ => Result(id, CeCheckOutcome.Fail, CeReason.LockoutAboveTen, [Number(threshold.Value)])
+        };
+    }
+
+    internal static CeCheckResult WindowsSupported(CeWindowsFacts? windows, DateTimeOffset nowUtc)
+    {
+        const CeCheckId id = CeCheckId.WindowsSupported;
+        if (windows is null) return Unknown(id);
+        string name = CeWindowsLifecycle.VersionName(windows.Build) ?? windows.DisplayVersion ?? Number(windows.Build);
+        if (CeWindowsLifecycle.EndOfSupport(windows.Build, windows.EditionId) is not { } end)
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsVersionNotKnown, [name]);
+        DateOnly today = DateOnly.FromDateTime(nowUtc.UtcDateTime);
+        string endText = end.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (today > end) return Result(id, CeCheckOutcome.Fail, CeReason.WindowsOutOfSupport, [name, endText]);
+        if (end.ToDateTime(TimeOnly.MinValue) - today.ToDateTime(TimeOnly.MinValue) <= CeWindowsLifecycle.EndingSoon)
+            return Result(id, CeCheckOutcome.Review, CeReason.WindowsSupportEndsSoon, [name, endText]);
+        return Result(id, CeCheckOutcome.Pass, CeReason.WindowsInSupport, [name, endText]);
+    }
+
+    internal static CeCheckResult WindowsAutomaticUpdates(CeWindowsUpdateFacts? update, DateTimeOffset nowUtc)
+    {
+        const CeCheckId id = CeCheckId.WindowsAutomaticUpdates;
+        if (update is null) return Unknown(id);
+        if (update.AutomaticUpdatesDisabledByPolicy) return Result(id, CeCheckOutcome.Fail, CeReason.AutomaticUpdatesDisabledByPolicy);
+        if (update.PausedUntilUtc is { } until && until > nowUtc)
+            return Result(id, CeCheckOutcome.Fail, CeReason.UpdatesPaused, [until.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)]);
+        return Result(id, CeCheckOutcome.Pass, CeReason.AutomaticUpdatesOn);
+    }
+
+    /// <summary>
+    /// Step 1 can't yet tell how long an update has waited, so waiting updates are Review, not Fail: Cyber Essentials allows 14 days
+    /// from release for high and critical updates. The 14-day clock is FR-CE-04.
+    /// </summary>
+    internal static CeCheckResult AppUpdatesInstalled(int? waiting) => waiting switch
+    {
+        null or < 0 => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked),
+        0 => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting),
+        _ => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Review, CeReason.AppUpdatesWaiting, [Number(waiting.Value)])
+    };
+
+    internal static CeCheckResult DailyAccountNotAdministrator(CeUserAccessFacts? access)
+    {
+        const CeCheckId id = CeCheckId.DailyAccountNotAdministrator;
+        if (access is null) return Unknown(id);
+        return access.CurrentUserIsAdministrator ? Result(id, CeCheckOutcome.Fail, CeReason.DailyAccountAdministrator) : Result(id, CeCheckOutcome.Pass, CeReason.DailyAccountStandard);
+    }
+
+    /// <summary>UAC is on unless <c>EnableLUA</c> is 0; it fails too when administrators are elevated without any prompt.</summary>
+    internal static CeCheckResult UacOn(CeUserAccessFacts? access)
+    {
+        const CeCheckId id = CeCheckId.UacOn;
+        if (access is null) return Unknown(id);
+        if (access.EnableLua == 0) return Result(id, CeCheckOutcome.Fail, CeReason.UacDisabled);
+        if (access.ConsentPromptBehaviorAdmin == 0) return Result(id, CeCheckOutcome.Fail, CeReason.UacElevatesWithoutPrompt);
+        return Result(id, CeCheckOutcome.Pass, CeReason.UacEnabled);
+    }
+
+    internal static CeCheckResult MalwareProtectionOn(IReadOnlyList<CeAntimalwareProduct>? products)
+    {
+        const CeCheckId id = CeCheckId.MalwareProtectionOn;
+        if (products is null) return Unknown(id);
+        CeAntimalwareProduct[] enabled = [.. products.Where(product => product.Enabled)];
+        CeAntimalwareProduct[] current = [.. enabled.Where(product => product.UpToDate)];
+        if (current.Length != 0) return Result(id, CeCheckOutcome.Pass, CeReason.ProtectionOnAndCurrent, [.. current.Select(product => product.Name)]);
+        if (enabled.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.ProtectionOutOfDate, [.. enabled.Select(product => product.Name)]);
+        return Result(id, CeCheckOutcome.Fail, CeReason.NoActiveProtection);
+    }
+
+    /// <summary>A policy that turns SmartScreen off is a fail; otherwise the owner confirms it is on, which PC Steward can't read reliably.</summary>
+    internal static CeCheckResult WebProtectionOn(CeSmartScreenFacts? smartScreen)
+    {
+        const CeCheckId id = CeCheckId.WebProtectionOn;
+        if (smartScreen is null) return Unknown(id);
+        if (smartScreen.WindowsPolicy == 0 || smartScreen.EdgePolicy == 0) return Result(id, CeCheckOutcome.Fail, CeReason.SmartScreenOffByPolicy);
+        return Result(id, CeCheckOutcome.Review, CeReason.SmartScreenNotTurnedOff);
+    }
+
+    private static CeCheckResult Unknown(CeCheckId id) => Result(id, CeCheckOutcome.Unknown, CeReason.NotRead);
+
+    private static CeCheckResult Result(CeCheckId id, CeCheckOutcome outcome, CeReason reason, IReadOnlyList<string>? subjects = null) =>
+        new(id, CeCheckResult.ControlOf(id), outcome, reason, subjects ?? []);
+
+    private static string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}

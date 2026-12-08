@@ -16,7 +16,7 @@ internal static class DesktopWindowSource
         "MainWindow.cs", "MainWindow.Onboarding.cs", "MainWindow.About.cs", "MainWindow.Home.cs", "MainWindow.InstalledApps.cs",
         "MainWindow.Review.cs", "MainWindow.Storage.cs", "MainWindow.Activity.cs", "MainWindow.Diagnostics.cs", "MainWindow.LayoutSamples.cs",
         "MainWindow.DataAndReset.cs", "MainWindow.Decisions.cs", "MainWindow.Shell.cs", "MainWindow.Scan.cs", "MainWindow.Updates.cs",
-        "MainWindow.UpdateJob.cs", "MainWindow.Settings.cs", "MainWindow.Operations.cs", "MainWindow.Detail.cs", "MainWindow.Chocolatey.cs",
+        "MainWindow.UpdateJob.cs", "MainWindow.Settings.cs", "MainWindow.Operations.cs", "MainWindow.Detail.cs", "MainWindow.Chocolatey.cs", "MainWindow.CyberEssentials.cs",
         "MainWindow.SelfUpdate.cs", "MainWindow.AppIcons.cs", "MainWindow.AdvisoryAi.cs", "MainWindow.AdvisoryAiExplain.cs"
     ];
 

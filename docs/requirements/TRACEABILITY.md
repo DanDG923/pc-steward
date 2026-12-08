@@ -1,3 +1,12 @@
+# V3 step 1: Cyber Essentials readiness check (2026-12-08)
+
+`FR-CE-01`, `FR-CE-02`, `FR-CE-03`, ADR-036 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `FR-CE-01`: `CyberEssentialsReadinessTests` (Domain: every check once, one control each; nothing read is never a pass; firewall, AutoPlay, accounts, lockout, updates, UAC, anti-malware and SmartScreen rules); `CyberEssentialsPresentationTests` (grouping by control, failures first, finding and fix text, Security Center state decoding, and a smoke test that reads the CI runner's own settings as a standard user); `ReadinessReaderBoundaryTests` (read-only readers: references, P/Invokes, ProgIDs, queries, registry).
+- `FR-CE-02`: `CyberEssentialsReadinessTests.WindowsMustStillGetSecurityUpdates` (24H2 Home/Pro ended 13 Oct 2026; Enterprise runs to Oct 2027; ending within 60 days; LTSC and unlisted builds not guessed); `CyberEssentialsPresentationTests.WindowsSupportDatesReadAsDates`.
+- `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
+- Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
+
 # One-command release script (2026-12-04)
 
 `FR-UPD-04`, `FR-UPD-15`, `TM-19`, ADR-032 revision 2 §12; [usage](../release/RELEASING.md).

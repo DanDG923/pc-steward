@@ -1,0 +1,164 @@
+using System.Globalization;
+using PCSteward.Domain;
+using PCSteward.Readiness.Windows;
+
+namespace PCSteward.Application.IntegrationTests;
+
+/// <summary>
+/// FR-CE-01–03 (ADR-036): the Cyber Essentials page's words and the Windows readers. The page groups checks by the five controls
+/// with failures first, says plainly what was found and how to fix it, never claims certification, and the readers decode Windows
+/// Security Center's product state. One smoke test reads the CI machine's own settings to prove Windows accepts every read.
+/// </summary>
+[TestClass]
+public sealed class CyberEssentialsPresentationTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 8, 20, 0, 0, TimeSpan.Zero);
+    private static readonly string[] ControlTitles = ["Firewalls", "Secure configuration", "Security update management", "User access control", "Malware protection"];
+
+    private static readonly CeDeviceFacts Ready = new()
+    {
+        Firewall = new([new("Domain", true, true), new("Private", true, true), new("Public", true, true)], []),
+        AutoPlay = new(null, null, 1),
+        LocalAccounts = [new("Dan", 1001, true, true)],
+        LockoutThreshold = 10,
+        Windows = new(26200, "Professional", "25H2"),
+        WindowsUpdate = new(false, null),
+        AppUpdatesWaiting = 0,
+        UserAccess = new(false, 1, 5),
+        Antimalware = [new("Microsoft Defender Antivirus", true, true)],
+        SmartScreen = new(null, null)
+    };
+
+    [TestMethod]
+    [TestCategory("FR-CE-01")]
+    public void ThePageGroupsEveryCheckUnderTheFiveControls()
+    {
+        CeReadinessPresentation page = CeReadinessPresenter.Build(CeReadinessRules.Evaluate(Ready, Now));
+        CollectionAssert.AreEqual(ControlTitles, page.Sections.Select(section => section.Title).ToArray());
+        Assert.AreEqual(Enum.GetValues<CeCheckId>().Length, page.Sections.Sum(section => section.Checks.Count));
+        foreach (CeControlSection section in page.Sections)
+        {
+            Assert.IsFalse(string.IsNullOrWhiteSpace(section.Description), section.Title);
+            foreach (CeCheckRow row in section.Checks)
+            {
+                Assert.IsFalse(string.IsNullOrWhiteSpace(row.Title), row.Id.ToString());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(row.Finding), row.Id.ToString());
+                Assert.AreEqual(row.Outcome == CeCheckOutcome.Pass, row.HowToFix is null, $"{row.Id}: only a check that didn't pass says how to fix it");
+            }
+        }
+        Assert.AreEqual("Nothing to fix. 3 items need you to confirm them", page.Headline);
+        Assert.AreEqual(StatusTone.Information, page.Tone);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-01")]
+    public void FailuresComeFirstAndTheHeadlineCountsThem()
+    {
+        CeDeviceFacts facts = Ready with
+        {
+            Firewall = new([new("Domain", true, true), new("Private", true, true), new("Public", false, true)], []),
+            UserAccess = new(true, 1, 5),
+            AutoPlay = null
+        };
+        CeReadinessPresentation page = CeReadinessPresenter.Build(CeReadinessRules.Evaluate(facts, Now));
+        Assert.AreEqual("2 checks need fixing", page.Headline);
+        Assert.AreEqual(StatusTone.Critical, page.Tone);
+        Assert.AreEqual(2, page.Failed);
+        Assert.AreEqual(1, page.NotRead);
+
+        CeControlSection firewalls = page.Sections[0];
+        Assert.AreEqual(CeCheckId.FirewallOn, firewalls.Checks[0].Id);
+        Assert.AreEqual("Fix needed", firewalls.Checks[0].OutcomeLabel);
+        Assert.AreEqual("Windows Firewall is off for Public networks.", firewalls.Checks[0].Finding);
+        StringAssert.Contains(firewalls.Checks[0].HowToFix, "Windows Security > Firewall & network protection");
+
+        CeCheckRow access = page.Sections[3].Checks[0];
+        Assert.AreEqual(CeCheckId.DailyAccountNotAdministrator, access.Id);
+        StringAssert.Contains(access.HowToFix, "separate administrator account");
+
+        CeCheckRow autoPlay = page.Sections[1].Checks[0];
+        Assert.AreEqual(CeCheckId.AutoPlayOff, autoPlay.Id, "not read comes before review and pass");
+        Assert.AreEqual("Not read", autoPlay.OutcomeLabel);
+        StringAssert.StartsWith(autoPlay.HowToFix, "Check again.");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-02")]
+    public void WindowsSupportDatesReadAsDates()
+    {
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-GB");
+        try
+        {
+            CeCheckResult result = CeReadinessRules.Evaluate(Ready with { Windows = new(26100, "Professional", "24H2") }, Now).Single(check => check.Id == CeCheckId.WindowsSupported);
+            Assert.AreEqual("Windows 11 24H2 stopped getting security updates on 13 October 2026.", CeReadinessPresenter.Finding(result));
+            StringAssert.Contains(CeReadinessPresenter.HowToFix(result), "Settings > Windows Update");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-01")]
+    public void WaitingAppUpdatesLinkToUpdates()
+    {
+        CeCheckRow row = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { AppUpdatesWaiting = 3 }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
+        Assert.AreEqual("3 app updates are waiting to be installed.", row.Finding);
+        Assert.AreEqual(ShellPage.Updates, row.OpenPage);
+        StringAssert.Contains(row.HowToFix, "within 14 days");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-03")]
+    public void ThePageIsASelfCheckThatChangesNothing()
+    {
+        StringAssert.Contains(CeReadinessPresenter.PageDescription, "nothing is changed");
+        StringAssert.Contains(CeReadinessPresenter.Disclaimer, "Only an assessment by a certification body can certify you");
+        StringAssert.Contains(CeReadinessPresenter.RequirementsVersion, "v3.3");
+        Assert.AreEqual("Cyber Essentials", ShellNavigation.TitleOf(ShellPage.CyberEssentials));
+        ShellPage[] pages = [.. ShellNavigation.Items.Select(item => item.Page)];
+        Assert.AreEqual(1, Array.IndexOf(pages, ShellPage.CyberEssentials), "straight after Home");
+        Assert.IsFalse(ShellNavigation.IsTransient(ShellPage.CyberEssentials));
+        Assert.IsFalse(PageLayout.IsReadingPage(ShellPage.CyberEssentials));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-01")]
+    [DataRow(397568L, true, true, DisplayName = "Defender on and current (0x061100)")]
+    [DataRow(397584L, true, false, DisplayName = "on but out of date (0x061110)")]
+    [DataRow(393472L, false, true, DisplayName = "off (0x060100)")]
+    [DataRow(266240L, true, true, DisplayName = "third-party on and current (0x041000)")]
+    public void SecurityCenterStateIsDecoded(long state, bool enabled, bool upToDate)
+    {
+        CeAntimalwareProduct product = SecurityCenter.Decode("Product", state);
+        Assert.AreEqual(enabled, product.Enabled);
+        Assert.AreEqual(upToDate, product.UpToDate);
+    }
+
+    /// <summary>
+    /// Reads this machine's own settings (the CI runner, as a standard user) only to prove Windows accepts each read: the
+    /// firewall policy object, the local-account query, the lockout threshold and the registry. Nothing is changed.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("FR-CE-01")]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task TheReadersWorkOnThisMachine()
+    {
+        CeDeviceFacts facts = await new WindowsCeDeviceFactsSource().ReadAsync(CancellationToken.None);
+        Assert.IsNotNull(facts.Windows, "Windows version");
+        Assert.IsGreaterThanOrEqualTo(17763, facts.Windows.Build);
+        Assert.IsNotNull(facts.Firewall, "firewall policy");
+        Assert.HasCount(3, facts.Firewall.Profiles);
+        Assert.IsTrue(facts.Firewall.Profiles.All(profile => profile.Enabled is not null && profile.BlocksInboundByDefault is not null), "every profile was read");
+        Assert.IsNotNull(facts.LocalAccounts, "local accounts");
+        Assert.IsTrue(facts.LocalAccounts.Any(account => account.IsCurrentUser), "the signed-in account is listed");
+        Assert.IsNotNull(facts.LockoutThreshold, "lockout threshold");
+        Assert.IsNotNull(facts.UserAccess, "user access");
+        Assert.IsNotNull(facts.AutoPlay, "AutoPlay");
+        Assert.IsNotNull(facts.WindowsUpdate, "Windows Update");
+        Assert.IsNotNull(facts.SmartScreen, "SmartScreen");
+        Assert.IsNull(facts.AppUpdatesWaiting, "the reader never fills PC Steward's own update count");
+    }
+}
