@@ -186,6 +186,14 @@ public sealed class CeFixRecordTests
         StringAssert.StartsWith(CeFixPresenter.Undo(CeFixId.GuestAccountOff, GuestOff, null), "Nothing to undo");
         StringAssert.Contains(CeFixPresenter.Undo(CeFixId.UacOn, UacOff, UacOn), "set EnableLUA back to 0 and ConsentPromptBehaviorAdmin back to 0, then restart");
         StringAssert.Contains(CeFixPresenter.Undo(CeFixId.UacOn, [1, 0], UacOn), "set ConsentPromptBehaviorAdmin back to 0, then restart");
+
+        CeFixRun run = new(CeFixRunOutcome.Completed, [
+            new(CeFixId.AutoPlayOff, CeFixApplyOutcome.Applied, AutoPlayDefault, AutoPlayAll),
+            new(CeFixId.GuestAccountOff, CeFixApplyOutcome.AlreadySet, GuestOff)]);
+        string undo = CeFixPresenter.UndoText(run)!;
+        StringAssert.StartsWith(undo, "Turn off AutoPlay: To undo:");
+        Assert.IsFalse(undo.Contains("Guest", StringComparison.Ordinal), "nothing was written to the Guest account");
+        Assert.IsNull(CeFixPresenter.UndoText(new(CeFixRunOutcome.Completed, [new(CeFixId.GuestAccountOff, CeFixApplyOutcome.AlreadySet, GuestOff)])));
     }
 
     [TestMethod]

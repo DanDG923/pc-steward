@@ -108,6 +108,9 @@ public sealed class CeEvidenceReportTests
         StringAssert.Contains(html, "<th>Before</th><th>After</th>");
         StringAssert.Contains(html, "Turn off AutoPlay</td><td>NoDriveTypeAutoRun is 145 (0x91)</td><td>NoDriveTypeAutoRun is 255 (0xFF)</td><td>Confirmed");
         StringAssert.Contains(html, "Turn on User Account Control</td><td>Not recorded</td><td>Not changed</td><td>Still failing");
+        StringAssert.Contains(html, "<th>To undo</th>");
+        StringAssert.Contains(html, "Policies\\Explorer back to 145 (DWORD).</td>");
+        StringAssert.Contains(html, "Still failing</td><td>Nothing to undo</td>");
     }
 
     [TestMethod]

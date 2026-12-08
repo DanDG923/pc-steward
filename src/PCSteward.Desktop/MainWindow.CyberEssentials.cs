@@ -36,6 +36,7 @@ public sealed partial class MainWindow
     private readonly ICeSettingsFixer? ceSettingsFixer;
     private IReadOnlyList<CeCheckResult>? ceResults;
     private CeFixResultPresentation? ceFixResult;
+    private string? ceFixUndo;
     private bool ceFixing;
 
     // V3 step 4 (FR-CE-06): what the evidence report needs beyond the results: the Windows facts read with them, and the settings
@@ -94,7 +95,10 @@ public sealed partial class MainWindow
         }
 
         if (ceFixResult is { } fixResult)
+        {
             panel.Children.Add(StewardVisuals.InformationBanner(fixResult.Title, fixResult.Body, StewardStatus.ToneName(fixResult.Tone)));
+            if (ceFixUndo is { } undo) panel.Children.Add(StewardVisuals.InformationBanner("How to undo", undo, "neutral"));
+        }
 
         if (ceCheckFailed)
             panel.Children.Add(StewardVisuals.InformationBanner("Check didn't finish", "PC Steward couldn't finish reading this PC's settings. Nothing was changed. Try again.", "attention"));
@@ -249,6 +253,7 @@ public sealed partial class MainWindow
 
         ceFixing = true;
         ceFixResult = null;
+        ceFixUndo = null;
         if (navigation.Current == ShellPage.CyberEssentials) Render();
         CeFixRun run;
         try
@@ -272,6 +277,7 @@ public sealed partial class MainWindow
         }
 
         ceFixResult = CeFixPresenter.Result(run, after, shown);
+        ceFixUndo = CeFixPresenter.UndoText(run);
         DateTimeOffset fixedAt = DateTimeOffset.UtcNow;
         await SaveCeFixRecordsAsync(run, ceFixResult, fixedAt);
         AnnounceCompletion(OperationAnnouncements.Completed(ceFixResult.Title), "ce-settings-fixed");

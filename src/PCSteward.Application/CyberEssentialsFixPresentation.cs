@@ -191,6 +191,15 @@ public static class CeFixPresenter
         }
     }
 
+    /// <summary>After a run, how to undo each change the helper made, quoting the values it read before; null when it changed nothing.</summary>
+    public static string? UndoText(CeFixRun run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        string[] steps = [.. run.Results.Where(result => result.After is not null)
+            .Select(result => $"{Name(result.Fix)}: {Undo(result.Fix, result.Before, result.After)}")];
+        return steps.Length == 0 ? null : string.Join(" ", steps);
+    }
+
     private static string Minutes(string option, long seconds) =>
         seconds % 60 == 0 ? $"/{option}:{seconds / 60}" : $"/{option}:{(seconds + 59) / 60} (it was {seconds} seconds)";
 

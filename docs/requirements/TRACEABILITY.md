@@ -61,7 +61,9 @@
 - Session and wire format: `CeSettingsFixSessionTests` (exact session line, selected before the probe; canonical request and response; each fix applied once in order; a machine fault is a failed fix; an uncorrelated or malformed request changes nothing and gets no answer).
 - Boundaries: `CeSettingsFixBoundaryTests` (two fixed HKLM keys, three named values, five netapi32 imports, no process or file access; only the entry point builds the machine), plus the launcher, binding-lifetime, reader-construction and native-port pins in `ElevatedRuntimeEnvironmentBoundaryTests`, `DeploymentCapabilityBoundaryTests` and `HelperEndpointBoundaryTests`.
 - Page: `CeFixPresentationTests` (each fix says what changes and how to undo it; nothing-changed and lost-answer results; the result follows the fresh check).
-- Not yet run on a real PC.
+- ADR-037 amendment 1 (outside review): "never weaker" property tests for every fix from every sampled starting state, value shapes and the desktop's reads in `CyberEssentialsFixTests`; before and after values, a failed fix not stopping the next and wrong-shaped answers in `CeSettingsFixSessionTests`; saved records, restart re-check, Now/After text, lockout warning, managed-PC text, undo steps quoting the saved value and the helper-read-differently note in `CeFixRecordTests`; the report's Before, After and To undo columns in `CeEvidenceReportTests`; the full lockout and managed-PC reads as a standard user in `CyberEssentialsPresentationTests.TheReadersWorkOnThisMachine` (Windows CI).
+- Disposable host: `CeSettingsFixHostTests` (CI job `ce-settings-fix-host`) runs the elevated Windows code from 2 to 5 starting states per fix and compares with `reg query`, `net user` and `net accounts`; it found Windows reports "until an administrator unlocks it" as 0xFFFFFFFF.
+- Not yet run through the signed helper: the owner's VM run, [ADR-037_VM_RUNBOOK.md](../review/ADR-037_VM_RUNBOOK.md).
 
 # V3 step 2: 14-day update clock and end-of-support software (2026-12-08)
 
