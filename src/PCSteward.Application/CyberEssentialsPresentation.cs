@@ -25,7 +25,7 @@ public interface ICeUpdateClockReader
 public sealed record CePatchClockRow(string Name, string Versions, string Due, string FirstSeen, CePatchState State, StatusTone Tone);
 
 /// <summary>One check as shown: its title, what was found, how to fix it, and the page in PC Steward that helps, if any.</summary>
-public sealed record CeCheckRow(CeCheckId Id, CeCheckOutcome Outcome, string Title, string Finding, string? HowToFix, string OutcomeLabel, string Glyph, StatusTone Tone, ShellPage? OpenPage);
+public sealed record CeCheckRow(CeCheckId Id, CeCheckOutcome Outcome, string Title, string Finding, string? HowToFix, string OutcomeLabel, string Glyph, StatusTone Tone, ShellPage? OpenPage, CeFixId? OneClickFix = null);
 
 /// <summary>One of the five controls with its checks.</summary>
 public sealed record CeControlSection(CeControl Control, string Title, string Description, IReadOnlyList<CeCheckRow> Checks);
@@ -135,7 +135,7 @@ public static class CeReadinessPresenter
             CeCheckId.UnsupportedSoftwareRemoved => ShellPage.InstalledApps,
             _ => null
         };
-        return new(result.Id, result.Outcome, CheckTitle(result.Id), Finding(result), fix, label, glyph, tone, open);
+        return new(result.Id, result.Outcome, CheckTitle(result.Id), Finding(result), fix, label, glyph, tone, open, CeFixCatalog.For(result));
     }
 
     /// <summary>What was found, in one or two plain sentences.</summary>

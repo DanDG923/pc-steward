@@ -20,6 +20,13 @@ public sealed partial class MainWindow
     private bool ceChecking;
     private bool ceCheckFailed;
 
+    // V3 step 3 (FR-CE-05, ADR-037): one-click settings fixes, applied by the elevated helper after the owner confirms, then
+    // confirmed by a fresh check. The last result stays on the page until the next fix or check.
+    private readonly ICeSettingsFixer? ceSettingsFixer;
+    private IReadOnlyList<CeCheckResult>? ceResults;
+    private CeFixResultPresentation? ceFixResult;
+    private bool ceFixing;
+
     /// <summary>
     /// FR-CE-01–03 (ADR-036): the Cyber Essentials readiness check. It reads this PC's settings (no administrator permission, no
     /// network), then shows the five controls with each check's finding and, where it didn't pass, how to fix it in Windows.
@@ -54,12 +61,30 @@ public sealed partial class MainWindow
             _ = RunCyberEssentialsCheckAsync();
         }
 
+        if (ceFixing)
+        {
+            TextBlock fixing = new() { Text = CeFixPresenter.WorkingText, Style = AppStyle("StewardBodyStyle"), TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(fixing, AutomationLiveSetting.Polite);
+            panel.Children.Add(Card(fixing));
+        }
+
+        if (ceFixResult is { } fixResult)
+            panel.Children.Add(StewardVisuals.InformationBanner(fixResult.Title, fixResult.Body, StewardStatus.ToneName(fixResult.Tone)));
+
         if (ceCheckFailed)
             panel.Children.Add(StewardVisuals.InformationBanner("Check didn't finish", "PC Steward couldn't finish reading this PC's settings. Nothing was changed. Try again.", "attention"));
 
         if (ceReadiness is { } readiness)
         {
             panel.Children.Add(StewardVisuals.RowCard(readiness.Glyph, readiness.Headline, readiness.Summary, tone: StewardStatus.ToneName(readiness.Tone)));
+            IReadOnlyList<CeFixId> offered = ceResults is null ? [] : CeFixCatalog.Offered(ceResults);
+            if (ceSettingsFixer is not null && offered.Count > 1)
+            {
+                Button fixAll = StewardVisuals.PrimaryButton(CeFixPresenter.FixAllLabel(offered.Count), "Change every setting below that has a one-click fix. You'll see the list first.");
+                fixAll.IsEnabled = !ceFixing && !ceChecking;
+                fixAll.Click += async (_, _) => await ConfirmAndApplyCeFixesAsync(offered, fixAll);
+                panel.Children.Add(fixAll);
+            }
             foreach (CeControlSection section in readiness.Sections)
             {
                 panel.Children.Add(StewardVisuals.SectionHeading(section.Title));
@@ -85,6 +110,13 @@ public sealed partial class MainWindow
         StackPanel content = new() { Spacing = StewardSpacing.Small };
         content.Children.Add(badge);
         content.Children.Add(PageCopy(row.HowToFix));
+        if (row.OneClickFix is { } fix && ceSettingsFixer is not null)
+        {
+            Button fixButton = StewardVisuals.PrimaryButton(CeFixPresenter.FixLabel + ": " + CeFixPresenter.Name(fix), CeFixPresenter.FixHelp(fix));
+            fixButton.IsEnabled = !ceFixing && !ceChecking;
+            fixButton.Click += async (_, _) => await ConfirmAndApplyCeFixesAsync([fix], fixButton);
+            content.Children.Add(fixButton);
+        }
         if (row.OpenPage is { } page)
         {
             Button open = StewardVisuals.ActionButton("Open " + ShellNavigation.TitleOf(page));
@@ -107,7 +139,8 @@ public sealed partial class MainWindow
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ceOutstandingUpdates = await CyberEssentialsOutstandingUpdatesAsync();
             facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = CyberEssentialsInstalledApps() };
-            ceReadiness = CeReadinessPresenter.Build(CeReadinessRules.Evaluate(facts, now));
+            ceResults = CeReadinessRules.Evaluate(facts, now);
+            ceReadiness = CeReadinessPresenter.Build(ceResults);
             ceCheckedAt = now;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -119,6 +152,67 @@ public sealed partial class MainWindow
             ceChecking = false;
         }
 
+        if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
+    }
+
+    /// <summary>
+    /// FR-CE-05 (ADR-037): shows exactly what will change and how to undo it; only after the owner confirms does PC Steward start
+    /// the elevated helper (one Windows prompt for the whole list). Then it reads the settings again and shows, for each fix,
+    /// whether the fresh check confirms it.
+    /// </summary>
+    private async Task ConfirmAndApplyCeFixesAsync(IReadOnlyList<CeFixId> fixes, Button invoker)
+    {
+        if (ceSettingsFixer is null || ceFixing || ceChecking || !CeFixCatalog.IsCanonicalRequest(fixes)) return;
+        StackPanel details = new() { Spacing = StewardSpacing.Small };
+        details.Children.Add(PageCopy(CeFixPresenter.ConfirmIntro));
+        foreach (CeFixId fix in fixes)
+        {
+            details.Children.Add(new TextBlock { Text = CeFixPresenter.Name(fix), Style = AppStyle("StewardBodyStrongStyle"), TextWrapping = TextWrapping.Wrap });
+            details.Children.Add(PageCopy(CeFixPresenter.Change(fix)));
+            details.Children.Add(PageCopy(CeFixPresenter.Undo(fix)));
+        }
+        details.Children.Add(PageCopy(CeFixPresenter.ConfirmFooter));
+        ContentDialog confirmation = new()
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = CeFixPresenter.ConfirmTitle(fixes),
+            Content = new ScrollViewer { Content = details },
+            PrimaryButtonText = CeFixPresenter.ConfirmButton,
+            CloseButtonText = CeFixPresenter.CancelButton,
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await confirmation.ShowAsync() != ContentDialogResult.Primary)
+        {
+            invoker.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        ceFixing = true;
+        ceFixResult = null;
+        if (navigation.Current == ShellPage.CyberEssentials) Render();
+        CeFixRun run;
+        try
+        {
+            run = await ceSettingsFixer.ApplyAsync(fixes, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            run = new(CeFixRunOutcome.NoValidAnswer, []);
+        }
+        finally
+        {
+            ceFixing = false;
+        }
+
+        IReadOnlyList<CeCheckResult>? after = null;
+        if (run.Outcome is CeFixRunOutcome.Completed or CeFixRunOutcome.NoValidAnswer)
+        {
+            await RunCyberEssentialsCheckAsync();
+            after = ceCheckFailed ? null : ceResults;
+        }
+
+        ceFixResult = CeFixPresenter.Result(run, after);
+        AnnounceCompletion(OperationAnnouncements.Completed(ceFixResult.Title), "ce-settings-fixed");
         if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
     }
 

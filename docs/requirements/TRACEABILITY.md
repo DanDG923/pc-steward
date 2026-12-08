@@ -1,3 +1,13 @@
+# V3 step 3: confirmed Cyber Essentials settings fixes (2026-12-08)
+
+`FR-CE-05`, `TM-03/04/13`, ADR-037 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- Rules: `CyberEssentialsFixTests` (which findings get a fix and which stay guided; the only request shape; AutoPlay, Guest, lockout and UAC rules never weaken a stricter setting; only a fresh check confirms a fix).
+- Session and wire format: `CeSettingsFixSessionTests` (exact session line, selected before the probe; canonical request and response; each fix applied once in order; a machine fault is a failed fix; an uncorrelated or malformed request changes nothing and gets no answer).
+- Boundaries: `CeSettingsFixBoundaryTests` (two fixed HKLM keys, three named values, five netapi32 imports, no process or file access; only the entry point builds the machine), plus the launcher, binding-lifetime, reader-construction and native-port pins in `ElevatedRuntimeEnvironmentBoundaryTests`, `DeploymentCapabilityBoundaryTests` and `HelperEndpointBoundaryTests`.
+- Page: `CeFixPresentationTests` (each fix says what changes and how to undo it; nothing-changed and lost-answer results; the result follows the fresh check).
+- Not yet run on a real PC.
+
 # V3 step 2: 14-day update clock and end-of-support software (2026-12-08)
 
 `FR-CE-04`, ADR-036 amendment 1 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

@@ -20,7 +20,7 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 |---|---|---|
 | 1 | Read-only readiness check: a Cyber Essentials page that checks this PC against the five controls, with a plain finding and how to fix it in Windows | `FR-CE-01`, `FR-CE-02`, `FR-CE-03` |
 | 2 | The 14-day patch clock: when each update was first seen, days left, no severity treated as critical, out-of-support software flagged, links to the WinGet update, and a scheduled-check notice near the limit | `FR-CE-04` |
-| 3 | Confirmed one-click fixes for settings findings through the existing elevated helper, re-checked afterwards; risky ones (such as removing the owner's admin rights) are guided only | `FR-CE-05` (planned) |
+| 3 | Confirmed one-click fixes for settings findings through the existing elevated helper, re-checked afterwards; risky ones (such as removing the owner's admin rights) are guided only | `FR-CE-05` |
 | 4 | Dated evidence report mapping every check and fix to its question-set control | `FR-CE-06` (planned) |
 
 ## Requirements
@@ -34,7 +34,13 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
   - WinGet gives no severity, and the scheme treats an update with no stated severity as critical, so every waiting update is held to 14 days. Past 14 days is Fail, and the app is named. Within the last 3 days is "due soon". Otherwise it is Review. The page lists the clock most urgent first and says the real deadline may be sooner, because PC Steward counts from when it first saw the update, not from its release.
   - A scheduled check's notification adds "N updates are past the 14-day Cyber Essentials limit" and "N updates reach the 14-day limit within 3 days". Past the limit makes the result "Attention required".
   - A compiled, dated end-of-support list (27 entries checked on 2026-12-08) is matched against the installed apps' names, and versions where the name has none. These include Flash, Silverlight, QuickTime, Java 6/7, Python 2.7/3.8/3.9, Node.js 16/18/20, Office 2010–2021 (not LTSC 2021), the Visual C++ 2005–2013 runtimes, and .NET Core 3.1 and .NET 5–9. An entry counts only once its date has passed. A match is Fail. Finding none is Review, because the list can't be complete.
-- **`FR-CE-05–06`** Planned, see the table above. Each will be specified before it is built.
+- **`FR-CE-05`** Confirmed settings fixes (ADR-037).
+  - One-click fixes exist for four findings: AutoPlay on, the Guest account enabled, no lockout or a threshold above 10, and UAC off. Every other finding keeps its guided steps: the built-in Administrator (it may be the owner's sign-in), an administrator daily account (needs a second account first), paused or disabled Windows updates, anti-malware, SmartScreen policy, MFA and the firewall (the Native AOT helper can't use the firewall's COM interface in the pilot).
+  - Before anything changes, a dialog lists each change and how to undo it, and Cancel is the default. One Windows prompt covers the confirmed list.
+  - The elevated helper reads each setting first and writes only when the rule needs it, so a stricter setting is never weakened (for example, a lockout threshold of 5 stays 5).
+  - The request names fixes from a closed list only. The helper accepts it only from the signed PC Steward desktop of the installed release, over the verified pipe, for the launch's nonce.
+  - After the helper answers, PC Steward checks the settings again. A fix shows as done only when the fresh check confirms it; otherwise it shows Still failing, Not changed or Not confirmed. UAC asks for a restart.
+- **`FR-CE-06`** Planned, see the table above. It will be specified before it is built.
 
 ## Checks in step 1
 
@@ -62,4 +68,5 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 - Security Center's `productState` bits aren't documented by Microsoft, but they are widely used. Windows Server has no Security Center, so the malware checks there are Unknown.
 - The Windows lifecycle dates and the end-of-support list are compiled in, and need updating with each feature update and as products reach their end dates.
 - The 14-day clock starts when PC Steward first sees an update, which may be days after its release if checks are infrequent. Turning on scheduled checks keeps the gap small.
+- Settings fixes need the installed (MSI) PC Steward; an owner-only install refuses before the Windows prompt. A domain or MDM policy may set a fixed value back, which the fresh check then shows.
 - The first-seen table isn't a numbered migration, so a V2 build can still open the database. V2 doesn't maintain the table. When a V2 build saves a check, an update it saw is dated from V2's last check once V3 runs again.
