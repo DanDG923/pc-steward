@@ -71,9 +71,12 @@ public enum CeReason
     AutomaticUpdatesDisabledByPolicy,
     UpdatesPaused,
     NoAppUpdatesWaiting,
-    AppUpdatesWaiting,
+    AppUpdatesWithinFourteenDays,
+    AppUpdatesOverdue,
     AppUpdatesNotChecked,
-    SoftwareSupportNotTracked,
+    UnsupportedSoftwareFound,
+    NoKnownUnsupportedSoftware,
+    InstalledAppsNotScanned,
     DailyAccountStandard,
     DailyAccountAdministrator,
     UacEnabled,
@@ -147,8 +150,10 @@ public sealed record CeDeviceFacts
     public int? LockoutThreshold { get; init; }
     public CeWindowsFacts? Windows { get; init; }
     public CeWindowsUpdateFacts? WindowsUpdate { get; init; }
-    /// <summary>App updates PC Steward's latest check found and that are ready to install; null when no check has run.</summary>
-    public int? AppUpdatesWaiting { get; init; }
+    /// <summary>FR-CE-04: app updates still waiting, with when each was first seen; null when update checks are off or haven't run.</summary>
+    public IReadOnlyList<CeOutstandingUpdate>? OutstandingAppUpdates { get; init; }
+    /// <summary>FR-CE-04: installed apps from the latest scan; null before the first scan.</summary>
+    public IReadOnlyList<CeInstalledApp>? InstalledApps { get; init; }
     public CeUserAccessFacts? UserAccess { get; init; }
     public IReadOnlyList<CeAntimalwareProduct>? Antimalware { get; init; }
     public CeSmartScreenFacts? SmartScreen { get; init; }
@@ -229,8 +234,8 @@ public static class CeReadinessRules
             UnlockLockout(facts.LockoutThreshold),
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
-            AppUpdatesInstalled(facts.AppUpdatesWaiting),
-            Result(CeCheckId.UnsupportedSoftwareRemoved, CeCheckOutcome.Review, CeReason.SoftwareSupportNotTracked),
+            AppUpdatesInstalled(facts.OutstandingAppUpdates, nowUtc),
+            UnsupportedSoftwareRemoved(facts.InstalledApps, nowUtc),
             DailyAccountNotAdministrator(facts.UserAccess),
             UacOn(facts.UserAccess),
             Result(CeCheckId.OnlineServicesMfa, CeCheckOutcome.Review, CeReason.OnlineServicesNotVisible),
@@ -345,15 +350,30 @@ public static class CeReadinessRules
     }
 
     /// <summary>
-    /// Step 1 can't yet tell how long an update has waited, so waiting updates are Review, not Fail: Cyber Essentials allows 14 days
-    /// from release for high and critical updates. The 14-day clock is FR-CE-04.
+    /// FR-CE-04: any update waiting longer than 14 days since PC Steward first saw it fails (subjects: the apps, oldest first).
+    /// Updates still inside the window are Review (subjects: how many, and the fewest days left).
     /// </summary>
-    internal static CeCheckResult AppUpdatesInstalled(int? waiting) => waiting switch
+    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, DateTimeOffset nowUtc)
     {
-        null or < 0 => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked),
-        0 => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting),
-        _ => Result(CeCheckId.AppUpdatesInstalled, CeCheckOutcome.Review, CeReason.AppUpdatesWaiting, [Number(waiting.Value)])
-    };
+        const CeCheckId id = CeCheckId.AppUpdatesInstalled;
+        if (waiting is null) return Result(id, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked);
+        if (waiting.Count == 0) return Result(id, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting);
+        string[] overdue = [.. waiting.Where(update => CePatchClock.State(update, nowUtc) == CePatchState.Overdue).OrderBy(update => update.FirstSeenUtc).Select(update => update.Name)];
+        if (overdue.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.AppUpdatesOverdue, overdue);
+        int fewest = waiting.Min(update => CePatchClock.DaysLeft(update, nowUtc));
+        return Result(id, CeCheckOutcome.Review, CeReason.AppUpdatesWithinFourteenDays, [Number(waiting.Count), Number(Math.Max(fewest, 0))]);
+    }
+
+    /// <summary>FR-CE-04: installed software on the end-of-support list fails; finding none is Review, because the list can't be complete.</summary>
+    internal static CeCheckResult UnsupportedSoftwareRemoved(IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc)
+    {
+        const CeCheckId id = CeCheckId.UnsupportedSoftwareRemoved;
+        if (apps is null) return Result(id, CeCheckOutcome.Unknown, CeReason.InstalledAppsNotScanned);
+        IReadOnlyList<CeUnsupportedApp> found = CeEndOfLifeCatalog.Unsupported(apps, DateOnly.FromDateTime(nowUtc.UtcDateTime));
+        return found.Count == 0
+            ? Result(id, CeCheckOutcome.Review, CeReason.NoKnownUnsupportedSoftware, [Number(CeEndOfLifeCatalog.Entries.Count)])
+            : Result(id, CeCheckOutcome.Fail, CeReason.UnsupportedSoftwareFound, [.. found.Select(match => match.App.Name)]);
+    }
 
     internal static CeCheckResult DailyAccountNotAdministrator(CeUserAccessFacts? access)
     {

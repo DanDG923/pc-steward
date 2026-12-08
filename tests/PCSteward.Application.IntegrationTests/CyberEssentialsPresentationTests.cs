@@ -13,6 +13,7 @@ namespace PCSteward.Application.IntegrationTests;
 public sealed class CyberEssentialsPresentationTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 20, 0, 0, TimeSpan.Zero);
+    private static readonly string[] ClockOrder = ["VLC media player", "7-Zip", "Firefox"];
     private static readonly string[] ControlTitles = ["Firewalls", "Secure configuration", "Security update management", "User access control", "Malware protection"];
 
     private static readonly CeDeviceFacts Ready = new()
@@ -23,7 +24,8 @@ public sealed class CyberEssentialsPresentationTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
-        AppUpdatesWaiting = 0,
+        OutstandingAppUpdates = [],
+        InstalledApps = [],
         UserAccess = new(false, 1, 5),
         Antimalware = [new("Microsoft Defender Antivirus", true, true)],
         SmartScreen = new(null, null)
@@ -101,13 +103,52 @@ public sealed class CyberEssentialsPresentationTests
     }
 
     [TestMethod]
-    [TestCategory("FR-CE-01")]
-    public void WaitingAppUpdatesLinkToUpdates()
+    [TestCategory("FR-CE-04")]
+    public void WaitingAppUpdatesLinkToUpdatesAndOverdueOnesAreNamed()
     {
-        CeCheckRow row = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { AppUpdatesWaiting = 3 }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
-        Assert.AreEqual("3 app updates are waiting to be installed.", row.Finding);
-        Assert.AreEqual(ShellPage.Updates, row.OpenPage);
-        StringAssert.Contains(row.HowToFix, "within 14 days");
+        CeOutstandingUpdate fresh = new("winget", "Mozilla.Firefox", "Firefox", "146.0", "146.0.1", Now.AddDays(-4));
+        CeCheckRow inTime = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [fresh] }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
+        Assert.AreEqual("1 app update is waiting, all within 14 days. The next is due in 10 days.", inTime.Finding);
+        Assert.AreEqual(ShellPage.Updates, inTime.OpenPage);
+        StringAssert.Contains(inTime.HowToFix, "14 days from release");
+        StringAssert.Contains(inTime.HowToFix, "real deadline may be sooner");
+
+        CeOutstandingUpdate old = new("winget", "VideoLAN.VLC", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16));
+        CeCheckRow late = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [fresh, old] }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled));
+        Assert.AreEqual("Fix needed", late.OutcomeLabel);
+        Assert.AreEqual("Waiting more than 14 days since PC Steward first saw the update: VLC media player.", late.Finding);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void TheClockListsTheMostUrgentFirst()
+    {
+        CeOutstandingUpdate[] waiting =
+        [
+            new("winget", "A", "Firefox", "146.0", "146.0.1", Now.AddDays(-4)),
+            new("winget", "B", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-16)),
+            new("winget", "C", "7-Zip", null, "25.01", Now.AddDays(-13))
+        ];
+        IReadOnlyList<CePatchClockRow> rows = CeReadinessPresenter.PatchClock(waiting, Now, CultureInfo.GetCultureInfo("en-GB"), TimeZoneInfo.Utc);
+        CollectionAssert.AreEqual(ClockOrder, rows.Select(row => row.Name).ToArray());
+        Assert.AreEqual("Overdue by 2 days", rows[0].Due);
+        Assert.AreEqual(StatusTone.Critical, rows[0].Tone);
+        Assert.AreEqual("Due tomorrow", rows[1].Due);
+        Assert.AreEqual(StatusTone.Attention, rows[1].Tone);
+        Assert.AreEqual("Update to 25.01", rows[1].Versions);
+        Assert.AreEqual("Due in 10 days", rows[2].Due);
+        Assert.AreEqual("3.0.20 to 3.0.21", rows[0].Versions);
+        Assert.AreEqual("First seen 22 November 2026", rows[0].FirstSeen);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void UnsupportedSoftwareIsNamedAndLinksToInstalledApps()
+    {
+        CeCheckRow row = CeReadinessPresenter.Row(CeReadinessRules.Evaluate(Ready with { InstalledApps = [new("Adobe Flash Player 32 NPAPI", "32.0")] }, Now).Single(check => check.Id == CeCheckId.UnsupportedSoftwareRemoved));
+        Assert.AreEqual("These no longer get security updates from their makers: Adobe Flash Player 32 NPAPI.", row.Finding);
+        Assert.AreEqual(ShellPage.InstalledApps, row.OpenPage);
+        StringAssert.Contains(row.HowToFix, "Uninstall");
     }
 
     [TestMethod]
@@ -159,6 +200,7 @@ public sealed class CyberEssentialsPresentationTests
         Assert.IsNotNull(facts.AutoPlay, "AutoPlay");
         Assert.IsNotNull(facts.WindowsUpdate, "Windows Update");
         Assert.IsNotNull(facts.SmartScreen, "SmartScreen");
-        Assert.IsNull(facts.AppUpdatesWaiting, "the reader never fills PC Steward's own update count");
+        Assert.IsNull(facts.OutstandingAppUpdates, "the reader never fills PC Steward's own update data");
+        Assert.IsNull(facts.InstalledApps, "the reader never fills PC Steward's own inventory");
     }
 }

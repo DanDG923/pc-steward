@@ -13,6 +13,8 @@ public sealed partial class MainWindow
     // V3 step 1 (FR-CE-01–03, ADR-036): the Cyber Essentials page's state. Settings are read when the page is first opened and
     // when the owner asks to check again; results live only in memory and are never saved.
     private readonly ICeDeviceFactsSource? ceDeviceFacts;
+    private readonly Func<CancellationToken, Task<IReadOnlyList<CeOutstandingUpdate>>>? ceUpdateClock;
+    private IReadOnlyList<CeOutstandingUpdate>? ceOutstandingUpdates;
     private CeReadinessPresentation? ceReadiness;
     private DateTimeOffset? ceCheckedAt;
     private bool ceChecking;
@@ -63,6 +65,8 @@ public sealed partial class MainWindow
                 panel.Children.Add(StewardVisuals.SectionHeading(section.Title));
                 panel.Children.Add(PageCopy(section.Description));
                 panel.Children.Add(StewardVisuals.ListCard([.. section.Checks.Select(CyberEssentialsCheckElement)]));
+                if (section.Control == CeControl.SecurityUpdateManagement && ceOutstandingUpdates is { Count: > 0 } waiting && ceCheckedAt is { } clockAt)
+                    AddCyberEssentialsPatchClock(panel, waiting, clockAt);
             }
 
             if (ceCheckedAt is { } at)
@@ -101,7 +105,8 @@ public sealed partial class MainWindow
         {
             CeDeviceFacts facts = await ceDeviceFacts.ReadAsync(CancellationToken.None);
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            facts = facts with { AppUpdatesWaiting = CyberEssentialsAppUpdatesWaiting(now) };
+            ceOutstandingUpdates = await CyberEssentialsOutstandingUpdatesAsync();
+            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = CyberEssentialsInstalledApps() };
             ceReadiness = CeReadinessPresenter.Build(CeReadinessRules.Evaluate(facts, now));
             ceCheckedAt = now;
         }
@@ -118,16 +123,41 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Ready app updates from the latest saved check, as Home counts them. Null when update checks are off or no source has been
-    /// checked yet, so the readiness check says "not checked" instead of passing on no evidence.
+    /// FR-CE-04: app updates still waiting, with when each was first seen. Null when update checks are off, no source has been
+    /// checked yet, or the saved checks can't be read, so the readiness check says "not checked" instead of passing on no evidence.
     /// </summary>
-    private int? CyberEssentialsAppUpdatesWaiting(DateTimeOffset now)
+    private async Task<IReadOnlyList<CeOutstandingUpdate>?> CyberEssentialsOutstandingUpdatesAsync()
     {
-        if (!viewModel.IsUpdateSourceEnabled || viewModel.Sources.Count == 0) return null;
-        IReadOnlyList<UpdateJobRecord> jobs = UpdateJobHistory.Group(updateHistory);
-        IReadOnlyList<ActivityEntry> activity = ActivityPresenter.Entries(jobs, scanRuns, activeDecisions, manualMappings, viewModel.AllRows, packageNames: viewModel.PackageNames);
-        HomePresentation home = HomePresenter.Build(new HomeInputs(viewModel.AllRows, viewModel.UpdateDetails, viewModel.IsUpdateSourceEnabled, viewModel.Sources,
-            activeDecisions, [.. jobs], activity, viewModel.LastScanAt, now, LastBootAt()));
-        return home.ReadyKeys.Count;
+        if (ceUpdateClock is null || !viewModel.IsUpdateSourceEnabled || viewModel.Sources.Count == 0) return null;
+        try
+        {
+            return await ceUpdateClock(CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list; null before the first scan.</summary>
+    private IReadOnlyList<CeInstalledApp>? CyberEssentialsInstalledApps() =>
+        viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version))];
+
+    /// <summary>FR-CE-04: the 14-day clock under Security update management, most urgent first.</summary>
+    private void AddCyberEssentialsPatchClock(StackPanel panel, IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset now)
+    {
+        panel.Children.Add(StewardVisuals.SectionHeading(CeReadinessPresenter.PatchClockTitle, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3));
+        panel.Children.Add(PageCopy(CeReadinessPresenter.PatchClockDescription));
+        List<FrameworkElement> rows = [];
+        foreach (CePatchClockRow row in CeReadinessPresenter.PatchClock(waiting, now, CultureInfo.CurrentCulture, TimeZoneInfo.Local))
+        {
+            string tone = StewardStatus.ToneName(row.Tone);
+            Border due = StewardVisuals.Badge(row.Due, row.State == CePatchState.Overdue ? "\uE7BA" : "\uE823", tone, $"{row.Name}: {row.Due}");
+            rows.Add(StewardVisuals.RowCard("\uE895", row.Name, $"{row.Versions} · {row.FirstSeen}", due, tone));
+        }
+        panel.Children.Add(StewardVisuals.ListCard(rows));
+        Button open = StewardVisuals.ActionButton("Open Updates");
+        open.Click += (_, _) => NavigateTo(ShellPage.Updates);
+        panel.Children.Add(open);
     }
 }

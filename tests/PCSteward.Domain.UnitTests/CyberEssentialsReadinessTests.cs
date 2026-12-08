@@ -25,7 +25,8 @@ public sealed class CyberEssentialsReadinessTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
-        AppUpdatesWaiting = 0,
+        OutstandingAppUpdates = [],
+        InstalledApps = [new("Microsoft Edge", "143.0.3650.66"), new("Microsoft Windows Desktop Runtime - 10.0.1 (x64)", "10.0.1")],
         UserAccess = new(false, 1, 5),
         Antimalware = [new("Microsoft Defender Antivirus", true, true)],
         SmartScreen = new(null, null)
@@ -173,12 +174,82 @@ public sealed class CyberEssentialsReadinessTests
     }
 
     [TestMethod]
-    [TestCategory("FR-CE-01")]
-    public void WaitingAppUpdatesAreForReviewUntilTheFourteenDayClockExists()
+    [TestCategory("FR-CE-04")]
+    public void UpdatesInsideFourteenDaysAreForReviewAndOlderOnesFail()
     {
-        CeCheckResult result = Check(Ready with { AppUpdatesWaiting = 3 }, CeCheckId.AppUpdatesInstalled);
-        Assert.AreEqual(CeCheckOutcome.Review, result.Outcome);
-        AssertSubjects(result, "3");
+        CeOutstandingUpdate fresh = Update("Firefox", Now.AddDays(-2));
+        CeOutstandingUpdate nearly = Update("7-Zip", Now.AddDays(-12).AddHours(-1));
+        CeCheckResult inTime = Check(Ready with { OutstandingAppUpdates = [fresh, nearly] }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, inTime.Outcome);
+        Assert.AreEqual(CeReason.AppUpdatesWithinFourteenDays, inTime.Reason);
+        AssertSubjects(inTime, "2", "1");
+
+        CeOutstandingUpdate old = Update("Zoom", Now.AddDays(-20));
+        CeOutstandingUpdate older = Update("VLC", Now.AddDays(-30));
+        CeCheckResult late = Check(Ready with { OutstandingAppUpdates = [fresh, old, older] }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Fail, late.Outcome);
+        Assert.AreEqual(CeReason.AppUpdatesOverdue, late.Reason);
+        AssertSubjects(late, "VLC", "Zoom");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    [DataRow(0.0, CePatchState.InTime, 14, DisplayName = "just seen")]
+    [DataRow(10.5, CePatchState.InTime, 3, DisplayName = "3.5 days left")]
+    [DataRow(11.0, CePatchState.DueSoon, 3, DisplayName = "exactly 3 days left")]
+    [DataRow(13.9, CePatchState.DueSoon, 0, DisplayName = "last day")]
+    [DataRow(14.0, CePatchState.DueSoon, 0, DisplayName = "deadline instant")]
+    [DataRow(14.01, CePatchState.Overdue, -1, DisplayName = "just past")]
+    public void TheClockCountsFourteenDaysFromFirstSeen(double daysAgo, CePatchState state, int daysLeft)
+    {
+        CeOutstandingUpdate update = Update("App", Now.AddDays(-daysAgo));
+        Assert.AreEqual(state, CePatchClock.State(update, Now));
+        Assert.AreEqual(daysLeft, CePatchClock.DaysLeft(update, Now));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    [DataRow("1.0.0", "1.1.0", true, DisplayName = "newer")]
+    [DataRow("1.1.0", "1.1.0", false, DisplayName = "same")]
+    [DataRow("1.2.0", "1.1.0", false, DisplayName = "older")]
+    [DataRow("1.0.0", null, false, DisplayName = "no available version")]
+    [DataRow("2024.1-custom", "2024.2-custom", true, DisplayName = "incomparable but different counts")]
+    [DataRow(null, "1.1.0", false, DisplayName = "installed version unknown")]
+    public void AnUpdateIsOutstandingWhenTheSourceOffersADifferentNewerVersion(string? installed, string? available, bool expected) =>
+        Assert.AreEqual(expected, CePatchClock.IsOutstanding(new("winget", "Id", "App", null, installed, available, "user", "x64", null)));
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void SoftwarePastItsEndOfSupportFailsAndFindingNoneIsForReview()
+    {
+        CeInstalledApp[] apps =
+        [
+            new("Microsoft .NET Runtime - 6.0.36 (x64)", "6.0.36"),
+            new("Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "8.0.11"),
+            new("Microsoft .NET Framework 4.8.1 SDK", "4.8.03928"),
+            new("Python 3.12.4 (64-bit)", "3.12.4"),
+            new("Node.js", "20.11.1"),
+            new("Microsoft Office LTSC Professional Plus 2021", "16.0"),
+            new("Microsoft Office Home and Business 2021", "16.0")
+        ];
+        CeCheckResult found = Check(Ready with { InstalledApps = apps }, CeCheckId.UnsupportedSoftwareRemoved);
+        Assert.AreEqual(CeCheckOutcome.Fail, found.Outcome);
+        AssertSubjects(found, "Microsoft .NET Runtime - 6.0.36 (x64)", "Microsoft Office Home and Business 2021", "Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "Node.js");
+
+        CeCheckResult beforeEnd = Check(Ready with { InstalledApps = [new("Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "8.0.11")] }, CeCheckId.UnsupportedSoftwareRemoved, new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
+        Assert.AreEqual(CeCheckOutcome.Review, beforeEnd.Outcome, ".NET 8 is still supported until 10 November 2026");
+        Assert.AreEqual(CeReason.NoKnownUnsupportedSoftware, beforeEnd.Reason);
+
+        Assert.AreEqual(CeReason.InstalledAppsNotScanned, Check(Ready with { InstalledApps = null }, CeCheckId.UnsupportedSoftwareRemoved).Reason);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void EveryEndOfSupportEntryIsDatedOnOrBeforeTheCatalogCheck()
+    {
+        foreach (CeEndOfLifeEntry entry in CeEndOfLifeCatalog.Entries)
+            Assert.IsTrue(entry.EndOfSupport <= CeEndOfLifeCatalog.CheckedOn, entry.Product);
+        Assert.AreEqual(CeEndOfLifeCatalog.Entries.Count, CeEndOfLifeCatalog.Entries.Select(entry => entry.Product).Distinct().Count(), "each product once");
     }
 
     [TestMethod]
@@ -213,6 +284,8 @@ public sealed class CyberEssentialsReadinessTests
     }
 
     private static void AssertSubjects(CeCheckResult result, params string[] expected) => CollectionAssert.AreEqual(expected, result.Subjects.ToArray(), result.Id.ToString());
+
+    private static CeOutstandingUpdate Update(string name, DateTimeOffset firstSeen) => new("winget", name + ".Id", name, "1.0", "2.0", firstSeen);
 
     private static CeCheckResult Check(CeDeviceFacts facts, CeCheckId id, DateTimeOffset? at = null) => Find(CeReadinessRules.Evaluate(facts, at ?? Now), id);
 

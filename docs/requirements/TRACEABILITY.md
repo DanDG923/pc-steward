@@ -1,3 +1,12 @@
+# V3 step 2: 14-day update clock and end-of-support software (2026-12-08)
+
+`FR-CE-04`, ADR-036 amendment 1 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- Rules: `CyberEssentialsReadinessTests` (overdue fails and names apps oldest first; within 14 days is Review; clock boundaries; what counts as waiting; end-of-support matches by date, .NET Framework, Office LTSC 2021 and Node.js versions; finding none is Review; every entry dated on or before the list's check date).
+- Store: `CeUpdateClockStoreTests` (first-seen kept across checks and newer releases, dropped when installed, restarted for a new update; dated from the previous check when V2 left no row; cleared with source metadata; not a numbered migration, so the schema stays 18).
+- Page: `CyberEssentialsPresentationTests` (finding and fix wording, Updates and Installed apps links, clock order and wording). Notification: `CePatchClockNotificationTests`.
+- Not yet shown on a real PC.
+
 # V3 step 1: Cyber Essentials readiness check (2026-12-08)
 
 `FR-CE-01`, `FR-CE-02`, `FR-CE-03`, ADR-036 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

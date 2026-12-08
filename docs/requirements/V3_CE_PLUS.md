@@ -19,7 +19,7 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 | Step | Deliverable | Requirements |
 |---|---|---|
 | 1 | Read-only readiness check: a Cyber Essentials page that checks this PC against the five controls, with a plain finding and how to fix it in Windows | `FR-CE-01`, `FR-CE-02`, `FR-CE-03` |
-| 2 | The 14-day patch clock: when each update was first seen, days left, no severity treated as critical, out-of-support software flagged, links to the WinGet update | `FR-CE-04` (planned) |
+| 2 | The 14-day patch clock: when each update was first seen, days left, no severity treated as critical, out-of-support software flagged, links to the WinGet update, and a scheduled-check notice near the limit | `FR-CE-04` |
 | 3 | Confirmed one-click fixes for settings findings through the existing elevated helper, re-checked afterwards; risky ones (such as removing the owner's admin rights) are guided only | `FR-CE-05` (planned) |
 | 4 | Dated evidence report mapping every check and fix to its question-set control | `FR-CE-06` (planned) |
 
@@ -28,7 +28,13 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 - **`FR-CE-01`** Readiness check. Reads this PC's settings, unelevated, with no network use and no change to any setting. It evaluates 15 checks across the five controls. Each check is Pass, Fail, Review (PC Steward can't decide it from this PC, such as MFA on online services) or Unknown (couldn't be read). A setting that couldn't be read is never a pass.
 - **`FR-CE-02`** Windows lifecycle. Each listed Windows 11 build has its end-of-security-updates date, by edition family: Home/Pro 24 months, Enterprise/Education 36 months. A build or edition that isn't listed, such as LTSC or Server, is Review and is never guessed. A version within 60 days of its end date is Review.
 - **`FR-CE-03`** Self-check, not certification. The page says it is a self-check, that only a certification body certifies, and that Cyber Essentials covers every in-scope device and service. Step 1 saves no results.
-- **`FR-CE-04–06`** Planned, see the table above. Each will be specified before it is built.
+- **`FR-CE-04`** 14-day update clock and end-of-support software (ADR-036 amendment 1).
+  - Every saved update check records, for each package it offers an update for, when PC Steward first saw an update. If the previous saved check already offered one, the date is taken from that check. The date is kept while any update for the package stays waiting, so a newer release never resets it, and it is dropped when a check no longer offers an update. Clear source metadata removes the dates.
+  - An update counts as waiting when the source's version is newer, or when it can't be compared and differs from the installed version.
+  - WinGet gives no severity, and the scheme treats an update with no stated severity as critical, so every waiting update is held to 14 days. Past 14 days is Fail, and the app is named. Within the last 3 days is "due soon". Otherwise it is Review. The page lists the clock most urgent first and says the real deadline may be sooner, because PC Steward counts from when it first saw the update, not from its release.
+  - A scheduled check's notification adds "N updates are past the 14-day Cyber Essentials limit" and "N updates reach the 14-day limit within 3 days". Past the limit makes the result "Attention required".
+  - A compiled, dated end-of-support list (27 entries checked on 2026-12-08) is matched against the installed apps' names, and versions where the name has none. These include Flash, Silverlight, QuickTime, Java 6/7, Python 2.7/3.8/3.9, Node.js 16/18/20, Office 2010–2021 (not LTSC 2021), the Visual C++ 2005–2013 runtimes, and .NET Core 3.1 and .NET 5–9. An entry counts only once its date has passed. A match is Fail. Finding none is Review, because the list can't be complete.
+- **`FR-CE-05–06`** Planned, see the table above. Each will be specified before it is built.
 
 ## Checks in step 1
 
@@ -42,8 +48,8 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 | Secure configuration | Sign-in locks after 10 wrong attempts or fewer | The lockout threshold is 0 (never) or above 10 |
 | Security update management | Windows still gets security updates | The build is past its end date (`FR-CE-02`) |
 | Security update management | Windows updates install automatically | `NoAutoUpdate` policy, or updates paused into the future |
-| Security update management | App updates are installed | Review while updates wait (the 14-day clock is step 2); Unknown before any check |
-| Security update management | No unsupported software | Review: not tracked until step 2 |
+| Security update management | App updates are installed | Any update waiting more than 14 days since first seen (`FR-CE-04`); Review while all are within 14 days; Unknown before any check |
+| Security update management | No unsupported software | An installed app matches the end-of-support list (`FR-CE-04`); Review if none match |
 | User access control | Everyday account isn't an administrator | The signed-in account is in Administrators, even if UAC keeps it unelevated |
 | User access control | UAC is on | `EnableLUA` = 0 or `ConsentPromptBehaviorAdmin` = 0 |
 | User access control | Online services use MFA | Always Review |
@@ -54,4 +60,6 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
 
 - The requirement wording was checked against secondary sources (IASME guidance, certification-body summaries). The NCSC v3.3 document couldn't be fetched from the build environment, so the owner should check the wording against it.
 - Security Center's `productState` bits aren't documented by Microsoft, but they are widely used. Windows Server has no Security Center, so the malware checks there are Unknown.
-- The Windows lifecycle dates are compiled in and need updating with each feature update.
+- The Windows lifecycle dates and the end-of-support list are compiled in, and need updating with each feature update and as products reach their end dates.
+- The 14-day clock starts when PC Steward first sees an update, which may be days after its release if checks are infrequent. Turning on scheduled checks keeps the gap small.
+- The first-seen table isn't a numbered migration, so a V2 build can still open the database. V2 doesn't maintain the table. When a V2 build saves a check, an update it saw is dated from V2's last check once V3 runs again.

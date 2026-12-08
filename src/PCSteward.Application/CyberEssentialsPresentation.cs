@@ -12,6 +12,18 @@ public interface ICeDeviceFactsSource
     Task<CeDeviceFacts> ReadAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// FR-CE-04: the app updates still waiting, with when each was first seen, from PC Steward's saved update checks. Read only; the
+/// first-seen dates are recorded when a check's results are saved.
+/// </summary>
+public interface ICeUpdateClockReader
+{
+    Task<IReadOnlyList<CeOutstandingUpdate>> GetCeOutstandingUpdatesAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>One waiting update on the 14-day clock, as shown.</summary>
+public sealed record CePatchClockRow(string Name, string Versions, string Due, string FirstSeen, CePatchState State, StatusTone Tone);
+
 /// <summary>One check as shown: its title, what was found, how to fix it, and the page in PC Steward that helps, if any.</summary>
 public sealed record CeCheckRow(CeCheckId Id, CeCheckOutcome Outcome, string Title, string Finding, string? HowToFix, string OutcomeLabel, string Glyph, StatusTone Tone, ShellPage? OpenPage);
 
@@ -116,7 +128,13 @@ public static class CeReadinessPresenter
             _ => ("Not read", "", StatusTone.Attention)
         };
         string? fix = result.Outcome is CeCheckOutcome.Pass ? null : HowToFix(result);
-        ShellPage? open = result.Id is CeCheckId.AppUpdatesInstalled && result.Outcome is not CeCheckOutcome.Pass ? ShellPage.Updates : null;
+        ShellPage? open = result.Outcome is CeCheckOutcome.Pass ? null : result.Id switch
+        {
+            CeCheckId.AppUpdatesInstalled => ShellPage.Updates,
+            CeCheckId.UnsupportedSoftwareRemoved when result.Reason == CeReason.InstalledAppsNotScanned => ShellPage.Home,
+            CeCheckId.UnsupportedSoftwareRemoved => ShellPage.InstalledApps,
+            _ => null
+        };
         return new(result.Id, result.Outcome, CheckTitle(result.Id), Finding(result), fix, label, glyph, tone, open);
     }
 
@@ -155,9 +173,12 @@ public static class CeReadinessPresenter
             CeReason.AutomaticUpdatesDisabledByPolicy => "A policy on this PC turns automatic Windows updates off.",
             CeReason.UpdatesPaused => $"Windows updates are paused until {DateText(First())}.",
             CeReason.NoAppUpdatesWaiting => "PC Steward's latest check found no app updates waiting.",
-            CeReason.AppUpdatesWaiting => $"{Count(int.Parse(First(), CultureInfo.InvariantCulture), "app update is", "app updates are")} waiting to be installed.",
-            CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet.",
-            CeReason.SoftwareSupportNotTracked => "PC Steward can't tell yet which apps their makers have stopped supporting.",
+            CeReason.AppUpdatesWithinFourteenDays => $"{Count(Int(First()), "app update is", "app updates are")} waiting, all within 14 days. The next is due {DaysText(Int(Second()))}.",
+            CeReason.AppUpdatesOverdue => $"Waiting more than 14 days since PC Steward first saw the update: {List(s)}.",
+            CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet, or update checks are off.",
+            CeReason.UnsupportedSoftwareFound => $"These no longer get security updates from their makers: {List(s)}.",
+            CeReason.NoKnownUnsupportedSoftware => $"None of the {First()} products on PC Steward's end-of-support list is installed.",
+            CeReason.InstalledAppsNotScanned => "PC Steward hasn't scanned this PC's apps yet.",
             CeReason.DailyAccountStandard => "You're signed in with a standard account.",
             CeReason.DailyAccountAdministrator => "The account you're signed in with is an administrator.",
             CeReason.UacEnabled => "User Account Control is on and asks before changes that need an administrator.",
@@ -189,9 +210,11 @@ public static class CeReadinessPresenter
             CeCheckId.WindowsSupported when result.Reason == CeReason.WindowsVersionNotKnown => "Check Microsoft's Windows lifecycle page for this version, or update to the latest Windows 11 version in Settings > Windows Update.",
             CeCheckId.WindowsSupported => "Install the latest Windows 11 version from Settings > Windows Update before support ends.",
             CeCheckId.WindowsAutomaticUpdates => "Open Settings > Windows Update and resume updates. If a policy turns them off, ask whoever manages this PC.",
-            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Check for updates on the Updates page.",
-            CeCheckId.AppUpdatesInstalled => "Install them from the Updates page. High-risk and critical updates must be installed within 14 days of release.",
-            CeCheckId.UnsupportedSoftwareRemoved => "Look through Installed apps and remove anything its maker no longer updates, such as old versions of apps that have a newer edition.",
+            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Turn on update checks and check for updates on the Updates page.",
+            CeCheckId.AppUpdatesInstalled => "Install them from the Updates page. Cyber Essentials allows 14 days from release, and counts an update with no stated severity as critical. PC Steward counts from when it first saw the update, so the real deadline may be sooner.",
+            CeCheckId.UnsupportedSoftwareRemoved when result.Reason == CeReason.InstalledAppsNotScanned => "Scan this PC from Home, then check again.",
+            CeCheckId.UnsupportedSoftwareRemoved when result.Reason == CeReason.UnsupportedSoftwareFound => "Uninstall each one in Settings > Apps > Installed apps, or move to a version its maker still supports. Before removing a runtime (.NET or Visual C++), check no app you use still needs it.",
+            CeCheckId.UnsupportedSoftwareRemoved => "Look through Installed apps for anything else its maker no longer updates, and remove it.",
             CeCheckId.DailyAccountNotAdministrator => "Create a separate administrator account for admin tasks, then change your everyday account to a standard user in Settings > Accounts > Other users. Don't read email or browse the web as an administrator.",
             CeCheckId.UacOn => "Turn User Account Control back on: search for \"Change User Account Control settings\" and choose one of the top three levels. Then restart.",
             CeCheckId.OnlineServicesMfa => "Turn on multi-factor authentication (two-step verification) for every online service your organisation uses. Cyber Essentials gives no credit for some services and not others.",
@@ -210,6 +233,36 @@ public static class CeReadinessPresenter
         DateTimeOffset local = TimeZoneInfo.ConvertTime(checkedAt, zone);
         return "Checked " + local.ToString("d MMMM yyyy 'at' HH:mm", culture) + ". Results aren't saved; check again after changing a setting.";
     }
+
+    /// <summary>FR-CE-04: the 14-day clock, most urgent first.</summary>
+    public static IReadOnlyList<CePatchClockRow> PatchClock(IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset nowUtc, CultureInfo culture, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(waiting);
+        ArgumentNullException.ThrowIfNull(culture);
+        ArgumentNullException.ThrowIfNull(zone);
+        return [.. waiting.OrderBy(update => update.FirstSeenUtc).ThenBy(update => update.Name, StringComparer.CurrentCultureIgnoreCase).Select(update =>
+        {
+            CePatchState state = CePatchClock.State(update, nowUtc);
+            int left = CePatchClock.DaysLeft(update, nowUtc);
+            string due = state == CePatchState.Overdue ? $"Overdue by {Count(-left, "day", "days")}" : "Due " + DaysText(left);
+            string versions = update.InstalledVersion is { Length: > 0 } installed ? $"{installed} to {update.AvailableVersion}" : "Update to " + update.AvailableVersion;
+            string seen = "First seen " + TimeZoneInfo.ConvertTime(update.FirstSeenUtc, zone).ToString("d MMMM yyyy", culture);
+            StatusTone tone = state switch { CePatchState.Overdue => StatusTone.Critical, CePatchState.DueSoon => StatusTone.Attention, _ => StatusTone.Neutral };
+            return new CePatchClockRow(update.Name, versions, due, seen, state, tone);
+        })];
+    }
+
+    public const string PatchClockTitle = "14-day update clock";
+    public const string PatchClockDescription = "Each app update that's waiting, counted from when PC Steward first saw it. Cyber Essentials allows 14 days from release.";
+
+    private static string DaysText(int days) => days switch
+    {
+        <= 0 => "today",
+        1 => "tomorrow",
+        _ => "in " + Count(days, "day", "days")
+    };
+
+    private static int Int(string text) => int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
 
     private static int Rank(CeCheckOutcome outcome) => outcome switch
     {

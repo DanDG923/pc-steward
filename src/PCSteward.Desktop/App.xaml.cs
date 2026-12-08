@@ -150,7 +150,8 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             });
         (AdvisoryAiSetupService? Setup, AdvisoryAiExplainService? Explain) advisoryAi = CreateAdvisoryAi(database);
         // Independent review L5 (FR-UPD-15, ADR-031): a fault building the compiled reviewed-release list never fails startup; it shows as unavailable.
-        MainWindow window = new(workflow, viewModel, downloads, updates, database, new ScheduledCheckRegistrationService(scheduleRegistrar), database, database, ChocolateyReviewedRouteProbe.ProbeSplitTokenState, ChocolateyClientReleaseCatalogFacts.ReadOrUnavailable(() => ChocolateyClientReleaseCatalog.Current), ChocolateyInstalledClientProbe.ObserveAsync, chocolateyClientUpdates.CreateSession, chocolateyPackageUpdates.CreateSession, CreateDiagnostics(database), showPostResetOnboarding, () => AcknowledgeOnboarding(stateDirectory, database), advisoryAi.Setup, advisoryAi.Explain, new PCSteward.Readiness.Windows.WindowsCeDeviceFactsSource());
+        MainWindow window = new(workflow, viewModel, downloads, updates, database, new ScheduledCheckRegistrationService(scheduleRegistrar), database, database, ChocolateyReviewedRouteProbe.ProbeSplitTokenState, ChocolateyClientReleaseCatalogFacts.ReadOrUnavailable(() => ChocolateyClientReleaseCatalog.Current), ChocolateyInstalledClientProbe.ObserveAsync, chocolateyClientUpdates.CreateSession, chocolateyPackageUpdates.CreateSession, CreateDiagnostics(database), showPostResetOnboarding, () => AcknowledgeOnboarding(stateDirectory, database), advisoryAi.Setup, advisoryAi.Explain, new PCSteward.Readiness.Windows.WindowsCeDeviceFactsSource(),
+            token => DataOperationLease.RunReadAsync(database.GetCeOutstandingUpdatesAsync, token));
         ActivateWindow(window);
         }
         catch (Exception exception)

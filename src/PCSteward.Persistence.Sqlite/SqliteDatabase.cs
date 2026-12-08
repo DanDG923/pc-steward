@@ -106,6 +106,9 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
                 "DROP TABLE source_package_cache; ALTER TABLE source_package_cache_v18 RENAME TO source_package_cache;", cancellationToken, transaction);
             await ExecuteAsync(connection, "INSERT INTO schema_migrations(version) VALUES (18);", cancellationToken, transaction);
         }
+        // V3 (FR-CE-04, ADR-036 amendment 1): an additive table, created if missing and deliberately not numbered, so a V2 build
+        // (which refuses any schema newer than its own) can still open a database V3 has used.
+        await CreateCeUpdateClockSchemaAsync(connection, transaction, cancellationToken);
         await ValidateReviewedOperationsSchemaAsync(connection, transaction, cancellationToken);
         await ValidateUpdateDispatchSchemaAsync(connection, transaction, cancellationToken);
         await ValidateDiagnosticSnapshotSchemaAsync(connection, transaction, cancellationToken);
@@ -319,6 +322,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.State != SourceSnapshotState.Live || snapshot.LastSuccessAt is null) throw new ArgumentException("Only a successful live source snapshot may replace the cache.", nameof(snapshot));
         await using SqliteConnection connection = new(connectionString); await connection.OpenAsync(cancellationToken); await using SqliteTransaction transaction = connection.BeginTransaction();
+        CePreviousCheck previous = await ReadCePreviousCheckAsync(connection, transaction, SourceId(snapshot.SourceId), cancellationToken);
         await ExecuteAsync(connection, "INSERT INTO source_snapshots(source_id,provider_version,last_success_at) VALUES ($source,$version,$success) ON CONFLICT(source_id) DO UPDATE SET provider_version = excluded.provider_version, last_success_at = excluded.last_success_at;", cancellationToken, transaction, ("$source", SourceId(snapshot.SourceId)), ("$version", Text(snapshot.ProviderVersion)), ("$success", snapshot.LastSuccessAt.Value));
         await ExecuteAsync(connection, "DELETE FROM source_package_cache WHERE source_id = $source;", cancellationToken, transaction, ("$source", SourceId(snapshot.SourceId)));
         foreach (SourcePackageRecord package in snapshot.Packages)
@@ -326,6 +330,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
             if (!string.Equals(snapshot.SourceId, package.SourceId, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Cached package source does not match its snapshot.", nameof(snapshot));
             await ExecuteAsync(connection, "INSERT INTO source_package_cache(source_id,package_id,display_name,publisher,installed_version,available_version,scope,architecture,channel,connector_semantics,stable_product_key,installer_fit) VALUES ($source,$package,$name,$publisher,$installed,$available,$scope,$architecture,$channel,$semantics,$stable,$fit);", cancellationToken, transaction, ("$source", SourceId(package.SourceId)), ("$package", Text(package.PackageId)), ("$name", Text(package.DisplayName)), ("$publisher", Text(package.Publisher)), ("$installed", Text(package.InstalledVersion)), ("$available", Text(package.AvailableVersion)), ("$scope", Text(package.Scope)), ("$architecture", Text(package.Architecture)), ("$channel", Text(package.Channel)), ("$semantics", package.RequiresConnectorSpecificVersionSemantics), ("$stable", Text(package.ProviderSuppliedStableProductKey)), ("$fit", (int)package.InstallerFit));
         }
+        await RecordCeUpdateFirstSeenAsync(connection, transaction, snapshot, previous, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -417,7 +422,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
         }
     }
 
-    public Task<AdvancedDataClearResult> ClearSourceMetadataAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Source metadata", ["source_package_cache", "source_snapshots"], ["source."], cancellationToken);
+    public Task<AdvancedDataClearResult> ClearSourceMetadataAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Source metadata", ["ce_update_first_seen", "source_package_cache", "source_snapshots"], ["source."], cancellationToken);
 
     /// <remarks>ADR-027 F5 (owner choice): failed-update AI explanations go with update history; diagnostic-timeline ones and the spending ledger stay.</remarks>
     public Task<AdvancedDataClearResult> ClearUpdateHistoryAsync(CancellationToken cancellationToken) => ClearAdvancedAsync("Update history", ["update_job_history", "update_job_execution_state"], ["history."], cancellationToken,

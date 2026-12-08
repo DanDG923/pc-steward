@@ -47,3 +47,14 @@ The firewall's effective policy comes from `INetFwPolicy2` get-properties. Two f
 - SmartScreen's per-user Edge setting isn't read, so web protection is Review unless a policy turns it off.
 - The Windows lifecycle table is compiled in and must be updated for each feature update.
 - The navigation pane has nine items.
+
+## Amendment 1 — 14-day update clock and end-of-support list (2026-12-08, `FR-CE-04`)
+
+**Status:** Proposed
+
+1. A new table, `ce_update_first_seen(source_id, package_id, first_seen_at, first_seen_version)`, holds when PC Steward first saw an update offered for each package. `SaveSourceSnapshotAsync` maintains it in the same transaction as the cache, using `CePatchClock.IsOutstanding`. The previous check's date is used if that check already offered an update. Rows are removed when a check no longer offers one. Clear source metadata deletes the table's rows.
+2. The table is created with `CREATE TABLE IF NOT EXISTS` and is **not** a numbered migration. `MaximumSchemaVersion` stays 18. A V2 build refuses any database newer than its own schema, so numbering this table would stop the owner going back to V2 on the same PC. V2 ignores the table, and the reader falls back to the source's last check for any waiting update without a row.
+3. Every waiting update is held to 14 days, because WinGet gives no severity and the scheme counts a missing severity as critical. Past 14 days fails the "App updates are installed" check. The scheduled check's notification counts updates past the limit and in its last 3 days, and past the limit makes the result "Attention required". The scheduled host only reads the table, and a read failure never fails the check.
+4. Unsupported software is matched against `CeEndOfLifeCatalog`, a compiled, dated list. A match fails. No match is Review, never Pass.
+
+**Trade-off:** the clock counts from first seen, not from release. The page says so, and scheduled checks keep the gap small.
