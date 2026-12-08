@@ -57,7 +57,7 @@ public sealed partial class MainWindow
 
         if (ceReadiness is { } readiness)
         {
-            panel.Children.Add(StewardVisuals.RowCard(readiness.Glyph, readiness.Headline, readiness.Summary, tone: StewardVisuals.ToneName(readiness.Tone)));
+            panel.Children.Add(StewardVisuals.RowCard(readiness.Glyph, readiness.Headline, readiness.Summary, tone: StewardStatus.ToneName(readiness.Tone)));
             foreach (CeControlSection section in readiness.Sections)
             {
                 panel.Children.Add(StewardVisuals.SectionHeading(section.Title));
@@ -74,7 +74,7 @@ public sealed partial class MainWindow
 
     private FrameworkElement CyberEssentialsCheckElement(CeCheckRow row)
     {
-        string tone = StewardVisuals.ToneName(row.Tone);
+        string tone = StewardStatus.ToneName(row.Tone);
         Border badge = StewardVisuals.Badge(row.OutcomeLabel, row.Glyph, tone, $"{row.Title}: {row.OutcomeLabel}");
         if (row.HowToFix is null) return StewardVisuals.RowCard(row.Glyph, row.Title, row.Finding, badge, tone);
 
