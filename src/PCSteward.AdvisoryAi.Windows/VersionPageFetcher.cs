@@ -102,7 +102,8 @@ public sealed class VersionPageFetcher : IAiVersionPageFetcher
     {
         "text/html" or "application/xhtml+xml" => AiVersionPageKind.Html,
         "application/xml" or "text/xml" or "application/rss+xml" or "application/atom+xml" => AiVersionPageKind.Xml,
-        "text/plain" or "application/json" or "text/markdown" => AiVersionPageKind.PlainText,
+        "text/plain" or "text/markdown" => AiVersionPageKind.PlainText,
+        "application/json" or "application/feed+json" => AiVersionPageKind.Json,
         _ => null,
     };
 

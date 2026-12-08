@@ -54,6 +54,9 @@ public enum AiVersionModelOutcome
 
 public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? AnswerText)
 {
+    /// <summary>Output tokens the provider reported (thinking included), when its usage could be trusted (outside review item 5).</summary>
+    public long? OutputTokens { get; init; }
+
     public static AiVersionModelReply Of(AiVersionModelOutcome outcome) => new(outcome, null);
 }
 
@@ -64,6 +67,15 @@ public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? 
 public interface IAiVersionModelClient
 {
     Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outside review item 9 (ADR-038 rule 11): the AI-phrase filter is a filter, not a security boundary. A phrase list is easy to
+/// evade, so every safety property is also tested with it switched off; production always has it on.
+/// </summary>
+internal sealed record AiVersionPageScreening(bool RefusePagesAimedAtAi)
+{
+    public static AiVersionPageScreening Default { get; } = new(true);
 }
 
 /// <summary>One app a run may check, as the inventory knows it. Paths and other local details are never part of it.</summary>
@@ -79,7 +91,30 @@ public sealed record AiVersionRunPreview(
     AiVersionRunPlan Plan,
     IReadOnlyDictionary<string, AiVersionPageEvidence> Pages,
     IReadOnlyDictionary<string, string?> InstalledVersions,
-    IReadOnlyList<AiVersionFinding> SettledWithoutModel);
+    IReadOnlyList<AiVersionFinding> SettledWithoutModel)
+{
+    /// <summary>
+    /// Outside review item 13: one short line per app that will be sent (name as sent, page host, how many excerpts, the request's
+    /// size and worst case), so a run of 20 apps can be reviewed at a glance. Each line's exact bytes stay in <see cref="Plan"/>,
+    /// shown when the owner expands it; approving still approves those bytes.
+    /// </summary>
+    public IReadOnlyList<AiVersionPreviewLine> Summary =>
+    [
+        .. Plan.Included.Select(planned => new AiVersionPreviewLine(
+            planned.Request.StableProductKey,
+            planned.Request.Input.AppName,
+            planned.Request.Input.PageHost,
+            Pages[planned.Request.StableProductKey].Source.Origin,
+            Pages[planned.Request.StableProductKey].Source.QueryRemoved,
+            planned.Request.Excerpts.Count,
+            planned.Request.Body.Length,
+            planned.WorstCase)),
+    ];
+}
+
+/// <summary>One app's line in the run preview's summary (outside review item 13).</summary>
+public sealed record AiVersionPreviewLine(string StableProductKey, string AppNameAsSent, string PageHost, AiVersionSourceOrigin Origin, bool QueryRemoved,
+    int ExcerptCount, int BodyBytes, MicroUsd WorstCase);
 
 /// <summary>
 /// FR-AIV-01 to FR-AIV-08 (ADR-038): one run of the AI page check, in the only order the design allows. <see cref="PrepareAsync"/>
@@ -93,12 +128,20 @@ public sealed class AiVersionLookupWorkflow
     private readonly IAiVersionPageFetcher pages;
     private readonly IAiVersionModelClient model;
     private readonly Func<DateTimeOffset> utcNow;
+    private readonly AiVersionPageScreening screening;
 
     public AiVersionLookupWorkflow(IAiVersionPageFetcher pages, IAiVersionModelClient model, Func<DateTimeOffset> utcNow)
+        : this(pages, model, utcNow, AiVersionPageScreening.Default)
+    {
+    }
+
+    /// <summary>Tests only: lets a test switch the AI-phrase filter off to show the other rules hold without it (outside review item 9).</summary>
+    internal AiVersionLookupWorkflow(IAiVersionPageFetcher pages, IAiVersionModelClient model, Func<DateTimeOffset> utcNow, AiVersionPageScreening screening)
     {
         this.pages = pages ?? throw new ArgumentNullException(nameof(pages));
         this.model = model ?? throw new ArgumentNullException(nameof(model));
         this.utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
+        this.screening = screening ?? throw new ArgumentNullException(nameof(screening));
     }
 
     public async Task<AiVersionRunPreview> PrepareAsync(IReadOnlyList<AiVersionLookupApp> apps, AdvisoryAiModelProfile chosenModel, AdvisoryAiTariff tariff,
@@ -150,7 +193,14 @@ public sealed class AiVersionLookupWorkflow
             }
 
             AiVersionPageEvidence page = fetch.Evidence;
-            if (AiVersionPageText.ContainsTextAimedAtAi(fetch.Content))
+            // Outside review item 11 (ADR-038 rule 21): a release feed is read by code, and no model is asked.
+            AiVersionFeedRead feed = AiVersionFeedReader.Read(fetch.Content, fetch.Kind, page.FinalUrl, app.DisplayName, app.Publisher);
+            if (feed.Kind != AiVersionFeedKind.NotAFeed)
+            {
+                settled.Add(AiVersionFindingRules.DecideFromFeed(app.StableProductKey, app.InstalledVersion, page, feed, utcNow()));
+                continue;
+            }
+            if (screening.RefusePagesAimedAtAi && AiVersionPageText.ContainsTextAimedAtAi(fetch.Content))
             {
                 settled.Add(Unknown(AiVersionReason.PageHasTextAimedAtAi, page));
                 continue;
@@ -220,13 +270,14 @@ public sealed class AiVersionLookupWorkflow
                 findings.Add(NotAnswered(AiVersionReason.ModelNotAsked));
                 continue;
             }
-            findings.Add(reply.Outcome switch
+            AiVersionFinding finding = reply.Outcome switch
             {
                 AiVersionModelOutcome.Answered => AiVersionFindingRules.Decide(request, installedVersion, page, AiVersionAnswerReader.Read(reply.AnswerText), utcNow()),
                 AiVersionModelOutcome.NoUsableAnswer => NotAnswered(AiVersionReason.AnswerMalformed),
                 AiVersionModelOutcome.NotSent => NotAnswered(AiVersionReason.ModelNotAsked),
                 _ => NotAnswered(AiVersionReason.ModelCallFailed),
-            });
+            };
+            findings.Add(finding with { ModelOutputTokens = reply.OutputTokens });
         }
         return findings;
     }

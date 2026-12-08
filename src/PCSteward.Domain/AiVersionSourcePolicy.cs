@@ -22,7 +22,11 @@ public enum AiVersionSourceOrigin
 public sealed record AiVersionSourceCandidate(string? Url, AiVersionSourceOrigin Origin);
 
 /// <summary>One admitted source: a URL that passed <see cref="AiVersionSourcePolicy.Check"/>, with the fragment dropped.</summary>
-public sealed record AiVersionSource(Uri Url, AiVersionSourceOrigin Origin);
+public sealed record AiVersionSource(Uri Url, AiVersionSourceOrigin Origin)
+{
+    /// <summary>True when the installer's URL had a query, which was dropped (outside review item 12). The preview says so.</summary>
+    public bool QueryRemoved { get; init; }
+}
 
 /// <summary>Why a URL may not be fetched (ADR-038 rule 4). The first failing rule is reported.</summary>
 public enum AiVersionUrlProblem
@@ -75,7 +79,11 @@ public static class AiVersionSourcePolicy
         ArgumentNullException.ThrowIfNull(candidates);
         foreach (AiVersionSourceCandidate candidate in candidates.OrderBy(candidate => (int)candidate.Origin))
         {
-            if (Check(candidate.Url, out Uri? url) == AiVersionUrlProblem.None) return new(url!, candidate.Origin);
+            if (Check(candidate.Url, out Uri? url) != AiVersionUrlProblem.None || url is null) continue;
+            // Outside review item 12: an installer's URL can carry install, licence or tracking values in its query, which the
+            // vendor would receive. It is dropped from the app's own URLs; an owner-saved URL is used as the owner typed it.
+            if (candidate.Origin == AiVersionSourceOrigin.OwnerSaved || url.Query.Length == 0) return new(url, candidate.Origin);
+            return new(new UriBuilder(url) { Query = string.Empty }.Uri, candidate.Origin) { QueryRemoved = true };
         }
         return null;
     }

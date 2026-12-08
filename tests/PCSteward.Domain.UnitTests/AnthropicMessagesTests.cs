@@ -14,7 +14,8 @@ public sealed class AnthropicMessagesTests
     {
         AdvisoryAiProvider provider = AdvisoryAiProviders.Anthropic;
         Assert.AreEqual("https://api.anthropic.com/v1/messages", provider.Endpoint.AbsoluteUri);
-        Assert.AreEqual("x-api-key", provider.AuthorizationName);
+        Assert.AreEqual("Authorization", provider.AuthorizationName);
+        Assert.AreEqual("Bearer [your key, never shown]", provider.AuthorizationPreview);
         Assert.AreEqual("PCSteward/Anthropic/ApiKey.v1", provider.CredentialTarget);
         Assert.AreEqual("anthropic-version", provider.FixedHeaders.Single().Key);
         Assert.AreEqual(AnthropicMessagesWireFormat.ApiVersion, provider.FixedHeaders.Single().Value);

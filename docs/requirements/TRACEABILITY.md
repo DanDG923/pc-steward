@@ -1,3 +1,22 @@
+# AI check for outdated apps: outside review fixes (2026-12-08)
+
+`FR-AIV-02` to `FR-AIV-11`, ADR-038 revision 2; [brief](V3_AI_VERSION_LOOKUP.md).
+
+- `AiVersionReviewFixesTests` covers:
+  - the Cyber Essentials effects (`FR-AIV-10`);
+  - two-product pages and name words (`FR-AIV-04`);
+  - the hand-checked sample (`FR-AIV-09`);
+  - low effort (`FR-AIV-07`);
+  - rigged pages with the filter off, and stylesheet-hidden text (`FR-AIV-05`);
+  - feeds and DTD refusal (`FR-AIV-11`);
+  - dropped installer queries (`FR-AIV-02`).
+- `AiVersionLookupApplicationTests` adds:
+  - a feed settled without a model;
+  - the filter off end to end;
+  - the preview summary;
+  - thinking blocks and output usage.
+- `AiVersionLookupBoundaryTests` now requires the Bearer header and forbids `x-api-key` and workspace headers.
+
 # AI check for outdated apps, first slice (2026-12-08)
 
 `FR-AIV-01` to `FR-AIV-09`, ADR-038 (Proposed), proposed ADR-028 addendum A3; [brief](V3_AI_VERSION_LOOKUP.md), which maps each requirement to its code and tests.

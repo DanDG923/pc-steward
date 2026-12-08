@@ -36,9 +36,9 @@ public sealed class AiVersionLookupBoundaryTests
     public void TheClaudeClientFollowsNoRedirectAndUsesOnlyTheAnthropicRoute()
     {
         string source = Source("PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs");
-        foreach (string required in new[] { "AllowAutoRedirect = false", "UseCookies = false", "Credentials = null", "PreAuthenticate = false", "AdvisoryAiProviders.Anthropic" })
+        foreach (string required in new[] { "AllowAutoRedirect = false", "UseCookies = false", "Credentials = null", "PreAuthenticate = false", "AdvisoryAiProviders.Anthropic", "new AuthenticationHeaderValue(\"Bearer\"" })
             StringAssert.Contains(source, required, required);
-        foreach (string forbidden in new[] { "anthropic-beta", "AllowAutoRedirect = true", "UseCookies = true", "UseDefaultCredentials = true", "Environment.", "Process.", "File." })
+        foreach (string forbidden in new[] { "anthropic-beta", "anthropic-workspace-id", "x-api-key\"", "AllowAutoRedirect = true", "UseCookies = true", "UseDefaultCredentials = true", "Environment.", "Process.", "File." })
             Assert.IsFalse(source.Contains(forbidden, StringComparison.Ordinal), forbidden);
         Assert.IsFalse(Regex.IsMatch(source, "\"https?://"), "no literal address: the route comes from the provider registry");
     }
@@ -50,6 +50,8 @@ public sealed class AiVersionLookupBoundaryTests
         string[] allowed =
         [
             Path.Combine(src, "PCSteward.Domain", "AiVersionFinding.cs"),
+            Path.Combine(src, "PCSteward.Domain", "AiVersionLookupRun.cs"),
+            Path.Combine(src, "PCSteward.Domain", "AiVersionCeRules.cs"),
             Path.Combine(src, "PCSteward.Application", "AiVersionLookupWorkflow.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "VersionPageFetcher.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs"),

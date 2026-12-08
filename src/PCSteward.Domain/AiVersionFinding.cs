@@ -151,6 +151,28 @@ public enum AiVersionReason
     PageVersionOlderThanInstalled = 18,
     InstalledVersionMissing = 19,
     NotEligible = 20,
+
+    /// <summary>Outside review item 3: the version on the page isn't next to this app's name, so it may be another product's.</summary>
+    VersionNotNextToAppName = 21,
+
+    /// <summary>The app's name has no word that could be looked for on the page.</summary>
+    AppNameNotCheckable = 22,
+
+    /// <summary>Outside review item 11: the page is a release feed, read by code, and it lists no stable version of this app.</summary>
+    FeedHasNoStableVersion = 23,
+}
+
+/// <summary>How a finding's page version was read. Stored as its number.</summary>
+public enum AiVersionReadMethod
+{
+    /// <summary>No version was read.</summary>
+    None = 0,
+
+    /// <summary>A model pointed at a quote, which code checked against the excerpts sent.</summary>
+    ModelQuote = 1,
+
+    /// <summary>Code read it from a release feed (appcast, RSS, Atom, GitHub releases or a JSON version file). No model was asked.</summary>
+    ReleaseFeed = 2,
 }
 
 /// <summary>
@@ -174,6 +196,15 @@ public sealed record AiVersionFinding(
     string? ModelId,
     DateTimeOffset CheckedAtUtc)
 {
+    /// <summary>How <see cref="PageVersion"/> was read.</summary>
+    public AiVersionReadMethod ReadBy { get; init; }
+
+    /// <summary>
+    /// Outside review item 5: the output tokens the provider reported for this request (thinking included), when its usage could be
+    /// trusted. The host test sizes the output limit from these.
+    /// </summary>
+    public long? ModelOutputTokens { get; init; }
+
     /// <summary>ADR-038 rule 16: always false.</summary>
 #pragma warning disable CA1822 // Kept as an instance member so every finding answers the question itself.
     public bool IsActionable => false;
@@ -212,20 +243,64 @@ public static class AiVersionFindingRules
 
         string version = answer.Version!;
         string quote = AiVersionPageText.NormalizeForComparison(answer.Quote);
-        if (quote.Length == 0 || !request.Excerpts.Any(excerpt => AiVersionPageText.NormalizeForComparison(excerpt).Contains(quote, StringComparison.Ordinal)))
-            return Result(AiVersionVerdict.Unknown, AiVersionReason.QuoteNotOnPage);
+        string[] holding = quote.Length == 0
+            ? []
+            : [.. request.Excerpts.Select(AiVersionPageText.NormalizeForComparison).Where(excerpt => excerpt.Contains(quote, StringComparison.Ordinal))];
+        if (holding.Length == 0) return Result(AiVersionVerdict.Unknown, AiVersionReason.QuoteNotOnPage);
         if (!ContainsVersionToken(quote, version)) return Result(AiVersionVerdict.Unknown, AiVersionReason.VersionNotInQuote, version, quote);
-        if (string.IsNullOrWhiteSpace(installedVersion)) return Result(AiVersionVerdict.Unknown, AiVersionReason.InstalledVersionMissing, version, quote);
 
+        // Outside review item 3: the version must be this app's. Its name must come just before the quoted version, inside the
+        // excerpt that holds the quote, with no other version between them.
+        IReadOnlyList<string> words = AiVersionAppName.DistinctiveWords(request.Input.AppName, request.Input.Publisher);
+        if (words.Count == 0) return Result(AiVersionVerdict.Unknown, AiVersionReason.AppNameNotCheckable, version, quote);
+        if (!holding.Any(excerpt => QuoteVersionFollowsName(excerpt, quote, version, words)))
+            return Result(AiVersionVerdict.Unknown, AiVersionReason.VersionNotNextToAppName, version, quote);
+
+        return Compare(Result, installedVersion, version, quote) with { ReadBy = AiVersionReadMethod.ModelQuote };
+    }
+
+    /// <summary>
+    /// Outside review item 11 (ADR-038 rule 21): a finding from a release feed that code read, with no model. The feed reader has
+    /// already applied the name rule where a feed can list other products.
+    /// </summary>
+    public static AiVersionFinding DecideFromFeed(string stableProductKey, string? installedVersion, AiVersionPageEvidence page, AiVersionFeedRead feed, DateTimeOffset checkedAtUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stableProductKey);
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(feed);
+        AiVersionFinding Result(AiVersionVerdict verdict, AiVersionReason reason, string? version = null, string? quote = null) =>
+            new(stableProductKey, verdict, reason, installedVersion, version, quote, page.Source.Origin, page.Source.Url, page.FinalUrl, page.FetchedAtUtc,
+                page.HttpStatus, page.Sha256Hex, null, checkedAtUtc) { ReadBy = feed.Version is null ? AiVersionReadMethod.None : AiVersionReadMethod.ReleaseFeed };
+
+        if (feed.Version is null) return Result(AiVersionVerdict.Unknown, AiVersionReason.FeedHasNoStableVersion);
+        return Compare(Result, installedVersion, feed.Version, feed.Quote);
+    }
+
+    private static AiVersionFinding Compare(Func<AiVersionVerdict, AiVersionReason, string?, string?, AiVersionFinding> result, string? installedVersion, string version, string? quote)
+    {
+        if (string.IsNullOrWhiteSpace(installedVersion)) return result(AiVersionVerdict.Unknown, AiVersionReason.InstalledVersionMissing, version, quote);
         VersionComparisonResult comparison = VersionComparison.Compare(new(installedVersion, version));
         return comparison.Outcome switch
         {
-            VersionComparisonOutcome.Newer => Result(AiVersionVerdict.NewerVersionFound, AiVersionReason.None, version, quote),
-            VersionComparisonOutcome.Equal => Result(AiVersionVerdict.MatchesVendorPage, AiVersionReason.None, version, quote),
-            VersionComparisonOutcome.Older => Result(AiVersionVerdict.Unknown, AiVersionReason.PageVersionOlderThanInstalled, version, quote),
-            _ when comparison.Explanation == VersionComparisonExplanation.CandidatePrereleaseDisallowed => Result(AiVersionVerdict.Unknown, AiVersionReason.PrereleaseOnly, version, quote),
-            _ => Result(AiVersionVerdict.Unknown, AiVersionReason.VersionNotComparable, version, quote),
+            VersionComparisonOutcome.Newer => result(AiVersionVerdict.NewerVersionFound, AiVersionReason.None, version, quote),
+            VersionComparisonOutcome.Equal => result(AiVersionVerdict.MatchesVendorPage, AiVersionReason.None, version, quote),
+            VersionComparisonOutcome.Older => result(AiVersionVerdict.Unknown, AiVersionReason.PageVersionOlderThanInstalled, version, quote),
+            _ when comparison.Explanation == VersionComparisonExplanation.CandidatePrereleaseDisallowed => result(AiVersionVerdict.Unknown, AiVersionReason.PrereleaseOnly, version, quote),
+            _ => result(AiVersionVerdict.Unknown, AiVersionReason.VersionNotComparable, version, quote),
         };
+    }
+
+    private static bool QuoteVersionFollowsName(string excerpt, string quote, string version, IReadOnlyList<string> words)
+    {
+        string pattern = @"(?<![0-9A-Za-z.\-])[vV]?" + Regex.Escape(version) + @"(?![0-9A-Za-z]|[.\-][0-9A-Za-z])";
+        Match[] inQuote = [.. Regex.Matches(quote, pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Cast<Match>()];
+        int at = 0;
+        while ((at = excerpt.IndexOf(quote, at, StringComparison.Ordinal)) >= 0)
+        {
+            if (inQuote.Any(match => AiVersionAppName.NameComesJustBefore(excerpt, at + match.Index, words))) return true;
+            at++;
+        }
+        return false;
     }
 
     /// <summary>True when <paramref name="version"/> appears in <paramref name="quote"/> as a whole token, optionally after a <c>v</c>.</summary>

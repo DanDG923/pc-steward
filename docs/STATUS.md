@@ -1,3 +1,26 @@
+**AI check for outdated apps: outside review fixes (2026-12-08; ADR-038 revision 2, code and tests; not wired into the app, no paid request, no release).** Requirements: `FR-AIV-02` to `FR-AIV-11`. The owner forwarded an outside review of ADR-038: accept option C once four items are fixed.
+- **Fixes 1–4:**
+  - A match stays Confirm ("matches a page the app itself declared"), and a newer version is "Confirm: age unknown" with no first-seen clock (`AiVersionCeRules`).
+  - The quoted version must come just after this app's distinctive name words in the same excerpt, so a two-product page never gives the other product's version (`AiVersionAppName`).
+  - A hand-checked sample of real "No update source" apps is scored beside the WinGet shadow score (`AiVersionAccuracyReport`).
+- **Anthropic (A3), checked against the docs on 2026-12-08:**
+  - The key goes in `Authorization: Bearer` (the API overview calls `x-api-key` a legacy fallback).
+  - Every Claude request must ask for low effort.
+  - Thinking blocks are skipped, with a mock-transport test.
+  - The output tokens each request uses are kept on the finding, to size the 1,024 limit in the host test.
+  - The retention note is corrected: Anthropic doesn't retain API content by default, and Opus 5.5 is not a covered model.
+  - Open for the owner: which Anthropic organisation owns the key (Defense Access allows no static keys from 15 Dec 2026).
+- **Tightening:**
+  - Every rigged page also holds with the AI-phrase filter off.
+  - Text hidden by the page's own stylesheet is removed, and excerpts are called "likely visible".
+  - Release feeds (appcasts, GitHub releases, RSS/Atom naming the app, JSON version files) are read by code with no model (`AiVersionFeedReader`).
+  - An installer URL's query is dropped.
+  - The preview has a short line per app.
+- **Tests:**
+  - Domain: 1,115 passed, including the new `AiVersionReviewFixesTests`. With the name rule or the stylesheet rule removed, 17 of its tests fail.
+  - `AiVersionLookupApplicationTests`: 19 passed on Linux against fakes.
+  - The architecture failures that need Windows-built projects are unchanged.
+
 **AI check for outdated apps, first slice (2026-12-08; design, domain code, adapters and tests; not wired into the app, no paid request, no release).** Requirements: `FR-AIV-01` to `FR-AIV-09` ([brief](requirements/V3_AI_VERSION_LOOKUP.md)), ADR-038 (Proposed), proposed ADR-028 addendum A3. Owner: "I think using AI to scan the machine for outdated apps is a real addition that it could have"; chose Claude through the Anthropic API, Claude Opus 5.5 by default, selectable from the models the owner's keys reach.
 - **What it does:** for apps with no update source only, PC Steward fetches one vendor page itself (owner-saved, update-info or about URL; never a model's), strips hidden content, refuses pages with text aimed at AI, and sends Claude only the redacted name, publisher, host and short excerpts. Claude must quote the line with the version; code checks the quote and compares versions. Unknown is a normal result and no finding is actionable.
 - **Built:** `AiVersionSourcePolicy`, `AiVersionPageText`, `AiVersionLookupRequest`, `AiVersionFinding`, `AiVersionLookupRun`, `AnthropicMessages` (Domain); `AiVersionLookupWorkflow` (Application); `VersionPageFetcher` and `AnthropicVersionLookupClient` (raw `HttpClient`, exact bytes, closed headers). Anthropic is a registered provider; the factory reset now also removes its key.

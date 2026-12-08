@@ -13,7 +13,7 @@ namespace PCSteward.AdvisoryAi.Windows;
 /// <list type="bullet">
 /// <item>Nothing is sent while paid requests are disabled, which they are in every build until ADR-038 is accepted and a model reviewed.</item>
 /// <item>Only a reviewed Anthropic model's request is sent; the key is read only then and only from the exact Anthropic credential.</item>
-/// <item>Headers are the closed profile: <c>x-api-key</c>, <c>anthropic-version</c>, content type, accept and a fixed user agent.</item>
+/// <item>Headers are the closed profile: <c>Authorization: Bearer</c>, <c>anthropic-version</c>, content type, accept and a fixed user agent.</item>
 /// <item>No redirect is followed, no retry is made, the system proxy and TLS validation apply, 10 seconds to connect, 45 overall.</item>
 /// <item>The response is read up to the admitted size and then strictly by <see cref="AnthropicMessagesReader"/>.</item>
 /// </list>
@@ -60,7 +60,7 @@ public sealed class AnthropicVersionLookupClient : IAiVersionModelClient
         AdvisoryAiProvider provider = AdvisoryAiProviders.Anthropic;
         byte[] body = request.Body.ToArray();
         using HttpRequestMessage message = new(HttpMethod.Post, provider.Endpoint);
-        message.Headers.TryAddWithoutValidation(provider.AuthorizationName, new string(key.Reveal()));
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", new string(key.Reveal()));
         foreach (KeyValuePair<string, string> header in provider.FixedHeaders) message.Headers.TryAddWithoutValidation(header.Key, header.Value);
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(AdvisoryAiHeaderProfile.Accept));
         message.Headers.UserAgent.ParseAdd(AdvisoryAiHeaderProfile.UserAgent);
@@ -75,9 +75,10 @@ public sealed class AnthropicVersionLookupClient : IAiVersionModelClient
             ImmutableArray<byte>? received = await ReadBoundedAsync(response.Content, admitted, timeout.Token).ConfigureAwait(false);
             if (received is null) return AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer);
             AdvisoryAiResponse read = AnthropicMessagesReader.Read(received.Value.AsSpan(), model.ModelId, admitted, request.InputTokenUpperBound, request.Limits.MaximumOutputTokens);
+            long? outputTokens = read.UsageReliable ? read.Usage?.OutputTokens : null;
             return read.Status == AdvisoryAiAnswerStatus.Completed && read.Text is not null
-                ? new(AiVersionModelOutcome.Answered, read.Text)
-                : AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer);
+                ? new(AiVersionModelOutcome.Answered, read.Text) { OutputTokens = outputTokens }
+                : AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer) with { OutputTokens = outputTokens };
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException)
         {

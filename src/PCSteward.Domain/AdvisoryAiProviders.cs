@@ -77,16 +77,17 @@ public static class AdvisoryAiProviders
         new Uri("https://developers.openai.com/api/docs/pricing", UriKind.Absolute));
 
     /// <summary>
-    /// ADR-028 addendum A3: Anthropic's one fixed route. The key goes in <c>x-api-key</c>; the one fixed extra header is the API
-    /// version. No beta header, organisation, workspace or user-profile header is ever sent.
+    /// ADR-028 addendum A3: Anthropic's one fixed route. The key goes in <c>Authorization: Bearer</c>, the header Anthropic's API
+    /// reference lists first (<c>x-api-key</c> is its legacy fallback; outside review item 7, checked 2026-12-08); the one fixed extra
+    /// header is the API version. No beta header, organisation, workspace or user-profile header is ever sent.
     /// </summary>
     public static AdvisoryAiProvider Anthropic { get; } = new(
         AdvisoryAiProviderId.Anthropic,
         "Anthropic",
         new Uri("https://api.anthropic.com/v1/messages", UriKind.Absolute),
         "PCSteward/Anthropic/ApiKey.v1",
-        "x-api-key",
-        "[your key, never shown]",
+        "Authorization",
+        "Bearer [your key, never shown]",
         [new("anthropic-version", AnthropicMessagesWireFormat.ApiVersion)],
         AnthropicMessagesWireFormat.Instance,
         new Uri("https://platform.claude.com/docs/en/manage-claude/api-and-data-retention", UriKind.Absolute),

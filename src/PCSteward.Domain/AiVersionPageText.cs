@@ -14,8 +14,11 @@ public enum AiVersionPageKind
     /// <summary>XML, RSS or Atom: tags are removed, element text kept.</summary>
     Xml,
 
-    /// <summary>Plain text or JSON: kept as it is.</summary>
+    /// <summary>Plain text or Markdown: kept as it is.</summary>
     PlainText,
+
+    /// <summary>JSON: read by code when it is a release feed (ADR-038 rule 21), otherwise kept as text.</summary>
+    Json,
 }
 
 /// <summary>
@@ -90,7 +93,7 @@ public static partial class AiVersionPageText
     }
 
     /// <summary>
-    /// ADR-038 rule 10: the page's visible text, one block per line. For HTML, comments, <c>script</c>, <c>style</c>,
+    /// ADR-038 rule 10: the page's likely visible text, one block per line. For HTML, comments, <c>script</c>, <c>style</c>,
     /// <c>noscript</c>, <c>template</c>, <c>svg</c> and similar, <c>head</c> except <c>title</c>, and every element marked
     /// <c>hidden</c>, <c>aria-hidden="true"</c> or styled <c>display:none</c>, <c>visibility:hidden</c>, <c>opacity:0</c> or
     /// <c>font-size:0</c> are removed with everything inside them.
@@ -99,7 +102,9 @@ public static partial class AiVersionPageText
     {
         if (string.IsNullOrEmpty(content)) return string.Empty;
         string bounded = content.Length > MaximumPageChars ? content[..MaximumPageChars] : content;
-        string text = kind == AiVersionPageKind.PlainText ? bounded : StripMarkup(bounded, honourHidden: kind == AiVersionPageKind.Html);
+        string text = kind is AiVersionPageKind.PlainText or AiVersionPageKind.Json
+            ? bounded
+            : StripMarkup(bounded, honourHidden: kind == AiVersionPageKind.Html, hiddenByStyleSheet: kind == AiVersionPageKind.Html ? StyleSheetHiding.Read(bounded) : null);
         StringBuilder lines = new();
         foreach (string line in text.Split('\n'))
         {
@@ -108,6 +113,9 @@ public static partial class AiVersionPageText
         }
         return lines.ToString();
     }
+
+    /// <summary>Every version-like number in <paramref name="text"/> (digits and dots, at least two parts), in order.</summary>
+    internal static MatchCollection VersionLikeNumbers(string text) => VersionLike().Matches(text);
 
     /// <summary>True when the visible text holds at least one version-like number (ADR-038 rule 12).</summary>
     public static bool HasVersionLikeNumber(string visibleText) => !string.IsNullOrEmpty(visibleText) && VersionLike().IsMatch(visibleText);
@@ -208,7 +216,7 @@ public static partial class AiVersionPageText
         return builder.ToString();
     }
 
-    private static string StripMarkup(string content, bool honourHidden, bool keepHidden = false)
+    private static string StripMarkup(string content, bool honourHidden, bool keepHidden = false, StyleSheetHiding? hiddenByStyleSheet = null)
     {
         StringBuilder output = new(Math.Min(content.Length, 1 << 16));
         StringBuilder text = new();
@@ -291,7 +299,7 @@ public static partial class AiVersionPageText
                 continue;
             }
 
-            if (!keepHidden && (SkippedElements.Contains(name) || (honourHidden && tag.IsHidden)))
+            if (!keepHidden && (SkippedElements.Contains(name) || (honourHidden && (tag.IsHidden || hiddenByStyleSheet?.Hides(name, tag.Attributes) == true))))
             {
                 index = SkipElement(content, index, name);
                 output.Append('\n');
@@ -301,7 +309,7 @@ public static partial class AiVersionPageText
         return output.ToString();
     }
 
-    private readonly record struct Tag(string Name, bool IsClosing, bool SelfClosing, bool IsHidden, int End);
+    private readonly record struct Tag(string Name, bool IsClosing, bool SelfClosing, bool IsHidden, int End, string Attributes);
 
     private static bool TryReadTag(string content, int start, out Tag tag)
     {
@@ -343,7 +351,7 @@ public static partial class AiVersionPageText
         if (index >= content.Length) return false;
         string attributeText = attributes.ToString();
         bool selfClosing = attributeText.TrimEnd().EndsWith('/');
-        tag = new(name, closing, selfClosing, !closing && IsHiddenByAttributes(attributeText), index + 1);
+        tag = new(name, closing, selfClosing, !closing && IsHiddenByAttributes(attributeText), index + 1, attributeText);
         return true;
     }
 
@@ -354,10 +362,100 @@ public static partial class AiVersionPageText
         if (HiddenAttribute().IsMatch(WebUtility.HtmlDecode(attributes))) return true;
         if (decoded.Contains("aria-hidden=\"true\"", StringComparison.Ordinal) || decoded.Contains("aria-hidden='true'", StringComparison.Ordinal) ||
             decoded.Contains("aria-hidden=true", StringComparison.Ordinal)) return true;
-        return decoded.Contains("display:none", StringComparison.Ordinal) || decoded.Contains("visibility:hidden", StringComparison.Ordinal) ||
-            decoded.Contains("visibility:collapse", StringComparison.Ordinal) || OpacityZero().IsMatch(decoded) || FontSizeZero().IsMatch(decoded) ||
-            decoded.Contains("content-visibility:hidden", StringComparison.Ordinal);
+        return DeclarationsHide(decoded);
     }
+
+    /// <summary>True when CSS declarations, lower-cased with all white space removed, hide what they apply to.</summary>
+    private static bool DeclarationsHide(string decoded) =>
+        decoded.Contains("display:none", StringComparison.Ordinal) || decoded.Contains("visibility:hidden", StringComparison.Ordinal) ||
+        decoded.Contains("visibility:collapse", StringComparison.Ordinal) || OpacityZero().IsMatch(decoded) || FontSizeZero().IsMatch(decoded) ||
+        decoded.Contains("content-visibility:hidden", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Outside review item 10 (ADR-038 rule 10): classes and ids that the page's own <c>&lt;style&gt;</c> blocks hide. Each rule
+    /// that hides (as inline styles are judged) marks the classes and ids of the last part of each of its selectors, whatever comes
+    /// before it, so <c>.menu .x</c> hides every <c>.x</c>. That over-hides, which only ever removes text. Selectors on tags
+    /// alone, pseudo-elements and the <c>html</c>, <c>body</c> and <c>main</c> elements are not used, so a page that hides itself
+    /// until a script runs is still read. Stylesheets from other files are never fetched, so text they hide can still be kept:
+    /// excerpts are "likely visible" text, not proven visible.
+    /// </summary>
+    private sealed class StyleSheetHiding
+    {
+        private const int MaximumRules = 5000;
+        private static readonly HashSet<string> NeverHidden = new(StringComparer.OrdinalIgnoreCase) { "html", "body", "main", "head", "title" };
+        private readonly HashSet<string> classes = new(StringComparer.Ordinal);
+        private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+
+        public static StyleSheetHiding? Read(string content)
+        {
+            StyleSheetHiding sheet = new();
+            int index = 0;
+            int rules = 0;
+            while (rules < MaximumRules)
+            {
+                int open = content.IndexOf("<style", index, StringComparison.OrdinalIgnoreCase);
+                if (open < 0) break;
+                int bodyStart = content.IndexOf('>', open);
+                if (bodyStart < 0) break;
+                int close = IndexOfClosingTag(content, bodyStart + 1, "style");
+                int end = close < 0 ? content.Length : close;
+                string css = CssComment().Replace(content[(bodyStart + 1)..end], " ");
+                foreach (Match rule in CssRule().Matches(css))
+                {
+                    if (++rules > MaximumRules) break;
+                    if (!DeclarationsHide(AnySpace().Replace(rule.Groups[2].Value.ToLowerInvariant(), string.Empty))) continue;
+                    foreach (string selector in rule.Groups[1].Value.Split(','))
+                        sheet.Add(selector);
+                }
+                index = close < 0 ? content.Length : close + 2;
+            }
+            return sheet.classes.Count == 0 && sheet.ids.Count == 0 ? null : sheet;
+        }
+
+        private void Add(string selector)
+        {
+            if (selector.Contains("::", StringComparison.Ordinal) || selector.Contains(":before", StringComparison.OrdinalIgnoreCase) ||
+                selector.Contains(":after", StringComparison.OrdinalIgnoreCase) || selector.Contains('@', StringComparison.Ordinal)) return;
+            string[] parts = selector.Split([' ', '\t', '\n', '\r', '>', '+', '~'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return;
+            string last = parts[^1];
+            int bracket = last.IndexOf('[', StringComparison.Ordinal);
+            if (bracket >= 0) last = last[..bracket];
+            foreach (Match simple in CssSimpleSelector().Matches(last))
+            {
+                if (simple.Groups[1].Value == ".") classes.Add(simple.Groups[2].Value);
+                else ids.Add(simple.Groups[2].Value);
+            }
+        }
+
+        public bool Hides(string tagName, string attributes)
+        {
+            if (NeverHidden.Contains(tagName) || attributes.Length == 0) return false;
+            string decoded = WebUtility.HtmlDecode(attributes);
+            Match id = IdAttribute().Match(decoded);
+            if (id.Success && ids.Contains(AttributeValue(id).Trim())) return true;
+            Match classList = ClassAttribute().Match(decoded);
+            return classList.Success && AttributeValue(classList).Split([' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries).Any(classes.Contains);
+        }
+
+        private static string AttributeValue(Match match) =>
+            match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value;
+    }
+
+    [GeneratedRegex(@"/\*.*?\*/", RegexOptions.CultureInvariant | RegexOptions.Singleline, 1000)]
+    private static partial Regex CssComment();
+
+    [GeneratedRegex(@"([^{}]+)\{([^{}]*)\}", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex CssRule();
+
+    [GeneratedRegex(@"([.#])(-?[A-Za-z_][\w-]*)", RegexOptions.CultureInvariant)]
+    private static partial Regex CssSimpleSelector();
+
+    [GeneratedRegex(@"(?<![\w-])class\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex ClassAttribute();
+
+    [GeneratedRegex(@"(?<![\w-])id\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex IdAttribute();
 
     [GeneratedRegex(@"(^|\s)hidden(\s|=|/|$)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex HiddenAttribute();

@@ -89,6 +89,9 @@ public enum AiVersionRequestProblem
     LimitsNotUsable,
     InputTooLarge,
     RequestTooLarge,
+
+    /// <summary>Outside review item 5: a Claude profile must ask for low effort, since thinking can't be turned off and counts as output.</summary>
+    EffortNotLow,
 }
 
 /// <summary>
@@ -117,6 +120,8 @@ public sealed record AiVersionLookupRequest(
         ArgumentNullException.ThrowIfNull(limits);
         request = null;
         if (model is null || !model.IsCoherent || AdvisoryAiProviders.Find(model.Provider) is not AdvisoryAiProvider provider) return AiVersionRequestProblem.NoReviewedModel;
+        if (model.Provider == AdvisoryAiProviderId.Anthropic && !string.Equals(model.ReasoningEffort, AiVersionLookupModels.ClaudeEffort, StringComparison.Ordinal))
+            return AiVersionRequestProblem.EffortNotLow;
         int instructionBytes = Encoding.UTF8.GetByteCount(AiVersionLookupInstructions.Text);
         AdvisoryAiLimits advisory = limits.ToAdvisoryLimits(runCap);
         AdvisoryAiLimitProblem limitProblem = AdvisoryAiLimitValidation.Validate(advisory with { RequestCap = MicroUsd.Zero, MonthlyBudget = MicroUsd.Zero }, model, instructionBytes);

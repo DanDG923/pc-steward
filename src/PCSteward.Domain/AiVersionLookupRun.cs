@@ -11,6 +11,12 @@ public static class AiVersionLookupModels
     public const string DefaultModelId = "claude-opus-5-5";
 
     /// <summary>
+    /// Outside review item 5: the effort every Claude lookup asks for. Thinking is always on for Claude Opus 5.5 and counts as output,
+    /// so low effort keeps it inside the 1,024-token output limit; a reply that stops at the limit is Unknown.
+    /// </summary>
+    public const string ClaudeEffort = "low";
+
+    /// <summary>
     /// The candidate profile for <c>claude-opus-5-5</c> on Anthropic's route: 1M-token context, 128K output, standard tier, low
     /// effort (thinking can't be turned off on this model; low effort keeps it short). It is <b>not</b> reviewed: like the Task 69
     /// candidate for OpenAI, it is offered only once the owner accepts ADR-038 and its token bound (one token per UTF-8 byte plus an
@@ -21,7 +27,7 @@ public static class AiVersionLookupModels
     public static AdvisoryAiModelProfile ClaudeOpus55Candidate { get; } = new(DefaultModelId, 1, 1_000_000, 128_000, 8_192, true, 192, 1_048_576, "standard")
     {
         Provider = AdvisoryAiProviderId.Anthropic,
-        ReasoningEffort = "low",
+        ReasoningEffort = ClaudeEffort,
     };
 
     /// <summary>The reviewed models the owner can pick from: those whose provider has a saved key, default first, then by name.</summary>
@@ -147,5 +153,49 @@ public sealed record AiVersionShadowScore(int Agrees, int Disagrees, int Unknown
             }
         }
         return new(agrees, disagrees, unknown);
+    }
+}
+
+/// <summary>
+/// Outside review item 4 (ADR-038 rule 20): which sample an accuracy score was measured on. Apps WinGet knows tend to have tidy
+/// vendor pages, so the shadow score alone overstates accuracy for the long tail.
+/// </summary>
+public enum AiVersionAccuracySample
+{
+    /// <summary>Apps WinGet already knows, scored against WinGet's version.</summary>
+    WingetShadow = 1,
+
+    /// <summary>Real "No update source" apps from the owner's PC, each latest version checked by hand on the vendor's site.</summary>
+    HandChecked = 2,
+}
+
+/// <summary>One hand-checked app: the latest stable version a person found on the vendor's site, or null when they couldn't tell.</summary>
+public sealed record AiVersionHandCheck(string StableProductKey, string? CheckedVersion, DateTimeOffset CheckedAtUtc);
+
+/// <summary>
+/// Outside review item 4: both accuracy scores, scored the same way and always recorded together. A hand-checked app whose person
+/// couldn't tell the version is left out of the score (there is nothing to agree with) and counted in <see cref="HandCheckUnclear"/>.
+/// </summary>
+public sealed record AiVersionAccuracyReport(AiVersionShadowScore WingetShadow, AiVersionShadowScore HandChecked, int HandCheckUnclear)
+{
+    /// <summary>Scores the hand-checked sample: each finding's page version against the person's version for that app.</summary>
+    public static (AiVersionShadowScore Score, int Unclear) ScoreHandChecked(IEnumerable<AiVersionHandCheck> checks, IEnumerable<AiVersionFinding> findings)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        ArgumentNullException.ThrowIfNull(findings);
+        Dictionary<string, AiVersionFinding> byApp = findings.GroupBy(finding => finding.StableProductKey, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
+        List<AiVersionShadowOutcome> outcomes = [];
+        int unclear = 0;
+        foreach (AiVersionHandCheck check in checks)
+        {
+            if (string.IsNullOrWhiteSpace(check.CheckedVersion))
+            {
+                unclear++;
+                continue;
+            }
+            outcomes.Add(AiVersionShadowScore.Score(byApp.TryGetValue(check.StableProductKey, out AiVersionFinding? finding) ? finding.PageVersion : null, check.CheckedVersion));
+        }
+        return (AiVersionShadowScore.Of(outcomes), unclear);
     }
 }

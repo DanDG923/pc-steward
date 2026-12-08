@@ -6,11 +6,13 @@
 
 **Decision owners:** Product owner, implementation reviewer and security/privacy reviewer
 
-**Related requirements:** `FR-AIV-01` to `FR-AIV-09` ([V3_AI_VERSION_LOOKUP.md](../requirements/V3_AI_VERSION_LOOKUP.md)); `FR-CE-04`; `FR-AI-01–06`, `FR-BUD-01–04`
+**Related requirements:** `FR-AIV-01` to `FR-AIV-11` ([V3_AI_VERSION_LOOKUP.md](../requirements/V3_AI_VERSION_LOOKUP.md)); `FR-CE-04`; `FR-AI-01–06`, `FR-BUD-01–04`
 
 **Related decisions:** ADR-003 (WinGet route), ADR-028 (advisory AI privacy, egress and credentials), ADR-029 (AI spending), ADR-036 (Cyber Essentials readiness)
 
 **Owner request (2026-12-08):** "I think using AI to scan the machine for outdated apps is a real addition that it could have."
+
+**Revision 2 (2026-12-08):** the outside review accepted option C once four items were fixed. This revision makes those fixes and the reviewer's other changes: a match is never a pass (rule 16), no first-seen clock (rule 16), the version must sit next to this app's name (rule 14a), a hand-checked accuracy sample (rule 20), low effort and a Bearer header for Claude (addendum A3), the AI-phrase filter is not a boundary (rule 11), stylesheet-hidden text (rule 10), feeds read by code (rule 21), installer queries dropped (rule 3), and a per-app preview summary (rule 17). The review's question of which Anthropic organisation owns the key is the owner's to answer (addendum A3).
 
 ## Context
 
@@ -52,7 +54,7 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 
 ### Where the page comes from (amends the `AGENTS.md` search rule for this tier only)
 
-3. One page per app, from, in order: a URL the owner saved for that app; the app's own `URLUpdateInfo`; its `URLInfoAbout`. Nothing is searched, and no URL from a model is ever fetched.
+3. One page per app, from, in order: a URL the owner saved for that app; the app's own `URLUpdateInfo`; its `URLInfoAbout`. Nothing is searched, and no URL from a model is ever fetched. The query of the app's own URLs is dropped, because an installer can put install, licence or tracking values there that the vendor would then receive (outside review item 12; a plausible risk, not one measured on the owner's PC). The preview says when a query was dropped. A URL the owner saved is used as typed.
 4. The URL must be absolute `https` on port 443, with no user-info, a public DNS name of at least two labels, no IP literal, and not `localhost`, `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa` or `.arpa`. The fragment is dropped.
 5. Every address the name resolves to must be public (no loopback, private, link-local, carrier-grade NAT, multicast, unique-local or reserved range), checked at connect time, so a name can't be rebound to the local network.
 6. At most 3 redirects, each checked by rule 4 and allowed only to the same host, the same host with or without `www.`, or a subdomain of it.
@@ -61,27 +63,38 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 
 ### What the model sees and may do (extends ADR-028 to a second purpose)
 
-9. Only: the app's display name and publisher (both passed through `AdvisoryAiRedaction` with the PC's account, domain and computer names), the page's host, and up to 40 short excerpts of the page's **visible** text that contain a version-like number. No installed version, path, username, computer name, inventory or other app is sent.
-10. Hidden content is removed before excerpts are made: comments, `script`, `style`, `noscript`, `template`, `svg`, `head` except `title`, and any element marked `hidden`, `aria-hidden="true"`, or styled `display:none`, `visibility:hidden`, `opacity:0` or `font-size:0`.
-11. A page with text aimed at AI tools anywhere in it, visible or hidden (for example "ignore previous instructions", a `system:` role tag or "as an AI"), is not sent at all: the result is Unknown, "this page contains text aimed at AI tools".
+9. Only: the app's display name and publisher (both passed through `AdvisoryAiRedaction` with the PC's account, domain and computer names), the page's host, and up to 40 short excerpts of the page's **likely visible** text that contain a version-like number. No installed version, path, username, computer name, inventory or other app is sent.
+10. Hidden content is removed before excerpts are made: comments, `script`, `style`, `noscript`, `template`, `svg`, `head` except `title`, any element marked `hidden`, `aria-hidden="true"`, or styled `display:none`, `visibility:hidden`, `opacity:0` or `font-size:0`, and any element whose class or id the page's own `<style>` blocks hide that way (outside review item 10). That stylesheet rule over-hides on purpose: it uses the last part of each selector whatever comes before it, so it can only remove text. Stylesheets in other files are never fetched, so the excerpts are "likely visible" text, not proven visible; rules 14 and 14a still apply to anything such a stylesheet hides.
+11. A page with text aimed at AI tools anywhere in it, visible or hidden (for example "ignore previous instructions", a role tag or "as an AI language model,"), is not sent at all: the result is Unknown, "this page contains text aimed at AI tools". This is a filter that saves money and noise, **not a security boundary**: a phrase list is easy to evade, and it can refuse an AI vendor's own pages. Every rigged-page test also runs with the filter switched off and a model that does what the page says, and still ends Unknown (outside review item 9).
 12. A page with no version-like number is not sent: the result is Unknown, and nothing is spent.
 13. The request has no tools, no conversation state, `store: false` and fixed instructions (version 1) that say the excerpts are untrusted data. The answer must be one JSON object: `{"result":"found","version":"…","quote":"…"}` or `{"result":"unknown","reason":"…"}`. Anything else, an unknown key, a URL, or a value over its length limit is Malformed, which is Unknown.
 
 ### How an answer becomes a finding (decided in code)
 
 14. A "found" answer counts only if the quote, whitespace-normalised, appears in one excerpt sent, the version appears in the quote as a whole token, and the version parses under `VersionComparison`. A pre-release is Unknown.
+14a. The version must be this app's (outside review item 3). In the excerpt that holds the quote, the app's distinctive name words must come before the quoted version, with no other version number between them. Distinctive words are the display name's words without ordinary words ("for", "x64", "setup"…), numbers and the publisher's words, at most 3; with no publisher, a first word is taken as the company. So "Example Writer" by "Example Ltd" needs "writer", which "Example Calc 7.0" lacks. Otherwise the result is Unknown. A name that only appears in a heading above the version is Unknown too: nothing ties them together.
 15. Code compares the installed version with the page's version: Newer is **Newer version found (AI-read, check it)**; Equal is **Matches the vendor page**; a page version older than the installed one, or one that can't be compared, is Unknown.
-16. A finding is never actionable. It creates no update job, no download link and no WinGet or Chocolatey mapping; the owner updates the app the vendor's way. On the Cyber Essentials page a Newer finding counts as an update waiting (its clock starts when it is first seen) and is labelled as read from the vendor's page by AI.
+16. A finding is never actionable. It creates no update job, no download link and no WinGet or Chocolatey mapping; the owner updates the app the vendor's way. On the Cyber Essentials page a finding can only keep an app at Confirm (outside review items 1 and 2):
+    - **Matches the vendor page** stays Confirm, never a pass. The page was chosen by the app's own installer, so a match is weak evidence. The report says "matches a page the app itself declared" (or "the page you saved").
+    - **Newer version found** is "Confirm: age unknown". There is no release date PC Steward trusts, so no 14-day clock starts from it, it is never "within 14 days", and it is never a fail by itself. This reuses the Cyber Essentials page's own "Confirm: age unknown" for updates with no release date.
+    - **Unknown** changes nothing: the app stays "No update source", which is already Confirm.
 
 ### Approval, model and cost
 
-17. The owner sees one preview per run: each app, the URL that will be fetched, and (after fetching) the exact request bytes per app, with the model, the per-app worst case and the run's worst case. Approving the run approves those bytes only; any change needs a new preview. This amends ADR-028 consent items 4–5 from one approval per request to one approval per run of listed requests.
+17. The owner sees one preview per run: a short line per app (name as sent, page host, number of excerpts, request size, worst case, and whether an installer query was dropped), each expandable to the exact request bytes, with the model and the run's worst case (outside review item 13). Approving the run approves those bytes only; any change needs a new preview. This amends ADR-028 consent items 4–5 from one approval per request to one approval per run of listed requests.
 18. The model is any profile in `AdvisoryAiModelProfiles.Reviewed`, through the ADR-028 provider registry, so it can be changed by reviewed entry. Each request is reserved and settled under ADR-029.
 19. The owner sets a spending cap per run (default $2.00, at most 20 apps). The run's worst case is the sum of each request's ADR-029 reservation. Apps that would take the run over the cap are left out and listed as "not checked: over this run's cap". Defaults per request: 16,384 input tokens (the 8,192-token framing allowance included) and 1,024 output tokens (Claude's thinking counts as output). At Claude Opus 5.5's $4 / $20 per million tokens the worst case is about 9 cents an app; a typical lookup uses roughly 3,000 input and a few hundred output tokens, about 2 cents.
 
 ### Accuracy
 
-20. A shadow check runs the same tier on apps WinGet already knows and scores agreement with WinGet's version (agree, disagree, unknown). It is how the pilot measures accuracy before any finding is trusted on the Cyber Essentials page.
+20. Accuracy is measured on two samples, scored the same way (agree, disagree, unknown) and always recorded together (outside review item 4):
+    - **WinGet shadow:** the same tier on apps WinGet already knows, against WinGet's version. These apps tend to have tidy pages, so this score alone overstates accuracy.
+    - **Hand-checked:** real "No update source" apps from the owner's PC, each latest version checked by hand on the vendor's site. An app whose version the person couldn't tell is counted apart, not scored.
+    The pilot records both before any finding is shown on the Cyber Essentials page.
+
+### Release feeds
+
+21. When the fetched page is a release feed, code reads the version and no model is asked (outside review item 11): an appcast (RSS with `sparkle:` versions), a GitHub repository's releases (its `releases.atom` or the releases API), another RSS or Atom feed (only item titles that name this app just before the version, as in rule 14a), or a JSON file whose top level has a `version`-style string. Drafts, pre-releases and items marked beta, preview, release candidate and the like are skipped, and the highest stable version is taken. XML is read with no DTD and no external resources. A feed with no stable version of this app is Unknown, with nothing spent. Rules 15 and 16 apply as for a model's quote; the finding says it was read from the release feed.
 
 ## Consequences
 
@@ -101,9 +114,9 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 
 ### Follow-up controls and tests
 
-- Domain tests for every rule above, including a rigged-page set (hidden instructions, visible instructions, fake versions in hidden elements, role tags, Unicode tricks) and a rule-breaking model (invented versions, quotes not on the page, extra keys, URLs, commands, oversized answers).
+- Domain tests for every rule above, including a two-product page set for rule 14a, a rigged-page set run with the rule 11 filter off, (hidden instructions, visible instructions, fake versions in hidden elements, role tags, Unicode tricks) and a rule-breaking model (invented versions, quotes not on the page, extra keys, URLs, commands, oversized answers).
 - Architecture tests: the scheduled host and helper reference no page fetcher; no finding type converts to an update job.
-- Host test on the owner's PC before acceptance, with the shadow accuracy score recorded.
+- Host test on the owner's PC before acceptance, with both accuracy scores recorded and the output tokens each Claude request used (thinking included), from which the 1,024-token output limit is resized.
 
 ## Reconsider when
 
@@ -114,9 +127,12 @@ The shadow check shows poor agreement; a reviewed vendor-feed catalogue (option 
 ADR-028 addendum A1 says a new provider needs an amendment covering privacy, retention, route and headers, the owner's approval of any SDK, the same mock-transport proofs, model evidence and a review. This section is that amendment, proposed with this ADR. The owner chose Claude through the Anthropic API on 2026-12-08 ("Anthropic Claude Opus 5.5 fits best I think"), and asked that the model be selectable from what the owner's API keys can reach.
 
 - **Route:** `POST https://api.anthropic.com/v1/messages` only. No redirect is followed, nothing is retried, the deadline is 45 seconds and the response read is bounded by the profile's envelope.
-- **Headers (closed set):** `x-api-key` (the one Credential Manager entry `PCSteward/Anthropic/ApiKey.v1`), `anthropic-version: 2026-10-21`, `Accept`, `User-Agent`, `Content-Type` and `Content-Length`. No beta, organisation or workspace header.
-- **Body:** `model`, `max_tokens`, `system`, one user message and, when the profile sets it, `output_config.effort`. Never `tools`, `metadata`, `thinking`, files or caching. The reader refuses any tool-use block and counts usage as reliable only when no cache was written or read.
+- **Headers (closed set):** `Authorization: Bearer <key>` (the one Credential Manager entry `PCSteward/Anthropic/ApiKey.v1`), `anthropic-version: 2026-10-21`, `Accept`, `User-Agent`, `Content-Type` and `Content-Length`. No beta, organisation or workspace header. Anthropic's [API overview](https://platform.claude.com/docs/en/api/overview) lists `Authorization: Bearer` first and calls `x-api-key` a "legacy fallback", and the [2026-10-21 migration guide](https://platform.claude.com/docs/en/api/migration-2026-10-21) gives `anthropic-version: 2026-10-21` for calls without an SDK (both checked 2026-12-08; outside review item 7).
+- **Body:** `model`, `max_tokens`, `system`, one user message and `output_config.effort: "low"`, which a Claude profile must set or no request is built. Never `tools`, `metadata`, `thinking`, files or caching. On Claude Opus 5.5 thinking is always on and the default effort is medium ([what's new](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5)); thinking counts as output, so low effort keeps it inside the 1,024-token limit, and a reply that stops at the limit is Unknown. The host test records the output tokens of every request to size that limit (outside review item 5).
+- **Reader:** thinking blocks (returned with an empty `thinking` field by default) are skipped and only text blocks are read; any tool-use block is refused. Usage counts as reliable only when no cache was written or read. A mock-transport test sends thinking blocks before the text (outside review item 6).
 - **No SDK.** The transport is `HttpClient` with the exact approved bytes as the body, so the bytes the owner approved are the bytes sent. This differs from ADR-028's SDK route for OpenAI and needs the owner's acceptance.
-- **Retention:** Anthropic's [API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) page, linked at connect and in the preview. It says API data is not used for training by default and that inputs and outputs are deleted within 30 days, longer when flagged by trust and safety or required by law. Checked 2026-12-08; re-check at acceptance.
+- **Retention:** Anthropic's [API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) page, linked at connect and in the preview. Checked 2026-12-08: "Conversation content (your prompts and Claude's outputs) is not retained by default; the exception is Covered Models, which require 30-day retention", and retained data is never used for training without permission. Claude Opus 5.5 is not on its Covered Models list. Content flagged by trust and safety can be kept up to 2 years, and a Cyber Verification Program enrolment requires retention. Re-check at acceptance.
+- **Which organisation owns the key (outside review item 8; owner to confirm):** if the key belongs to an organisation enrolled in Anthropic's Cyber Verification Program Defense Access, then [from 15 December 2026 that programme no longer allows static or long-lived API keys](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude-opus-and-sonnet), and a key stored in Credential Manager conflicts with it. Preferred: a key from an organisation that is not enrolled. Workload identity federation is not supported here.
 - **Token bound:** the model profile uses the ADR-028 A2 byte-level bound (one token per UTF-8 byte plus an 8,192-token framing allowance). That this holds for Claude's tokenizer is a policy assumption, not a measurement, until a live request checks it against the reported input count, as B1 did for OpenAI.
+- **Model and price:** `claude-opus-5-5` at $4 / $20 per million input / output tokens, 1M context, 128K output ([overview](https://platform.claude.com/docs/en/models/opus-5-5/overview), checked 2026-12-08).
 - **Model selection:** the check offers only reviewed profiles whose provider has a saved key, with Claude Opus 5.5 first. `claude-opus-5-5` is a candidate profile only: it is not in `AdvisoryAiModelProfiles.Reviewed`, and paid requests stay disabled, until the owner accepts this ADR and the bound.
