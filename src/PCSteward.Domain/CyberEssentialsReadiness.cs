@@ -82,6 +82,8 @@ public enum CeReason
     AppUpdatesAgeUnknown,
     /// <summary>No updates waiting, but some apps have no update source (subjects: the apps). Confirm, never a pass.</summary>
     AppsWithoutUpdateSource,
+    /// <summary>FR-CE-10: nothing waiting that PC Steward can see, but other accounts' apps couldn't be read (subjects: account names).</summary>
+    OtherAccountsAppsNotRead,
     /// <summary>FR-CE-09: Windows enforces at least 6 for both the Windows Hello PIN and local passwords (subjects: PIN minimum, password minimum).</summary>
     UnlockLengthEnforced,
     /// <summary>FR-CE-09: Windows allows a shorter PIN or password (subjects: PIN minimum, password minimum, "policy" or "default" for the PIN).</summary>
@@ -196,6 +198,8 @@ public sealed record CeDeviceFacts
     public IReadOnlyList<CeOutstandingUpdate>? OutstandingAppUpdates { get; init; }
     /// <summary>FR-CE-04: installed apps from the latest scan; null before the first scan.</summary>
     public IReadOnlyList<CeInstalledApp>? InstalledApps { get; init; }
+    /// <summary>FR-CE-10: other accounts and folders searched for portable programs; null when they weren't looked at.</summary>
+    public CeAppCoverage? AppCoverage { get; init; }
     public CeUserAccessFacts? UserAccess { get; init; }
     public IReadOnlyList<CeAntimalwareProduct>? Antimalware { get; init; }
     public CeSmartScreenFacts? SmartScreen { get; init; }
@@ -278,7 +282,7 @@ public static class CeReadinessRules
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
             WindowsUpdatesInstalled(facts.WindowsPatches, facts.WindowsUpdate, nowUtc),
-            AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc),
+            AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc, facts.AppCoverage),
             UnsupportedSoftwareRemoved(facts.InstalledApps, nowUtc),
             DailyAccountNotAdministrator(facts.UserAccess),
             UacOn(facts.UserAccess),
@@ -449,7 +453,7 @@ public static class CeReadinessRules
     /// Updates with no release date are Review, "age unknown" (subjects: the apps), never "within 14 days" (FR-CE-04a). Updates
     /// still inside the window are Review (subjects: how many, and the fewest days left).
     /// </summary>
-    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc)
+    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc, CeAppCoverage? coverage = null)
     {
         const CeCheckId id = CeCheckId.AppUpdatesInstalled;
         if (waiting is null) return Result(id, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked);
@@ -457,9 +461,12 @@ public static class CeReadinessRules
         {
             // Second review item 4: an app no update source knows could have an update waiting, so it is Confirm, never a pass.
             string[] untracked = AppsWithoutUpdateSource(apps);
-            return untracked.Length == 0
+            if (untracked.Length != 0) return Result(id, CeCheckOutcome.Review, CeReason.AppsWithoutUpdateSource, untracked);
+            // FR-CE-10: an account whose apps weren't read could hold an out-of-date app, so it is Confirm, never a pass.
+            string[] unread = coverage?.UnreadAccounts ?? [];
+            return unread.Length == 0
                 ? Result(id, CeCheckOutcome.Pass, CeReason.NoAppUpdatesWaiting)
-                : Result(id, CeCheckOutcome.Review, CeReason.AppsWithoutUpdateSource, untracked);
+                : Result(id, CeCheckOutcome.Review, CeReason.OtherAccountsAppsNotRead, unread);
         }
         string[] overdue = [.. waiting.Where(update => CePatchClock.State(update, nowUtc) == CePatchState.Overdue).OrderBy(update => update.ClockStartUtc).Select(update => update.Name)];
         if (overdue.Length != 0) return Result(id, CeCheckOutcome.Fail, CeReason.AppUpdatesOverdue, overdue);

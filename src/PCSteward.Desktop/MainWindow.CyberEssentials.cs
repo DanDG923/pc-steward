@@ -19,6 +19,8 @@ public sealed partial class MainWindow
     private readonly Func<CancellationToken, Task<IReadOnlyList<CeOutstandingUpdate>>>? ceUpdateClock;
     private IReadOnlyList<CeOutstandingUpdate>? ceOutstandingUpdates;
     private IReadOnlyList<CeInstalledApp>? ceInstalledApps;
+    private readonly ICeAppCoverageSource? ceAppCoverage;
+    private CeAppCoverage? ceAppCoverageFacts;
     private IReadOnlyList<CeWindowsPendingUpdate>? ceWindowsPending;
 
     // FR-CE-08: an imported scanner report, compared with the latest check. Kept in memory for this session only.
@@ -164,11 +166,16 @@ public sealed partial class MainWindow
         if (navigation.Current == ShellPage.CyberEssentials) Render();
         try
         {
+            Task<CeAppCoverageRead?> coverage = CyberEssentialsAppCoverageAsync();
             CeDeviceFacts facts = await ceDeviceFacts.ReadAsync(CancellationToken.None);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ceOutstandingUpdates = await CyberEssentialsOutstandingUpdatesAsync();
-            ceInstalledApps = CyberEssentialsInstalledApps();
-            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = ceInstalledApps };
+            IReadOnlyList<CeInstalledApp>? inventory = CyberEssentialsInstalledApps();
+            CeAppCoverageRead? extra = await coverage;
+            // FR-CE-10: other accounts' apps and portable programs join the list only once the main inventory exists.
+            ceInstalledApps = inventory is null ? null : CePortablePrograms.Merge(inventory, extra);
+            ceAppCoverageFacts = extra?.Coverage;
+            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = ceInstalledApps, AppCoverage = ceAppCoverageFacts };
             ceWindows = facts.Windows;
             ceWindowsPending = facts.WindowsPatches?.Pending;
             if (ceScanReport is { } imported) ceScan = CeScanReconciler.Reconcile(imported, ceOutstandingUpdates, ceInstalledApps, ceWindowsPending);
@@ -277,7 +284,7 @@ public sealed partial class MainWindow
         }
 
         CeEvidenceReport report = CeEvidenceReportBuilder.Build(
-            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan),
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan, ceAppCoverageFacts),
             CultureInfo.CurrentCulture, TimeZoneInfo.Local);
         FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
         picker.FileTypeChoices.Add("Web page", [".html"]);
@@ -382,6 +389,20 @@ public sealed partial class MainWindow
         {
             // A pin, ignore or skip never hides a waiting update from the clock; it is marked so the page and report say so.
             return CeReadinessPresenter.WithOwnerHolds(await ceUpdateClock(CancellationToken.None), viewModel.UpdateItems);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>FR-CE-10: other accounts' apps and portable programs; null when the search isn't available or failed.</summary>
+    private async Task<CeAppCoverageRead?> CyberEssentialsAppCoverageAsync()
+    {
+        if (ceAppCoverage is null) return null;
+        try
+        {
+            return await ceAppCoverage.ReadAsync(CancellationToken.None);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

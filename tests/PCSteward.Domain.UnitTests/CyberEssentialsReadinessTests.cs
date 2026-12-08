@@ -323,6 +323,33 @@ public sealed class CyberEssentialsReadinessTests
     }
 
     [TestMethod]
+    [TestCategory("FR-CE-10")]
+    public void OtherAccountsWhoseAppsWerentReadMakeTheCheckConfirmNeverAPass()
+    {
+        CeAppCoverage unread = new([new("alice", CeAccountAppsRead.Read), new("bob", CeAccountAppsRead.SignedOut), new("carol", CeAccountAppsRead.NoAccess)], ["Downloads"], false);
+        CeCheckResult result = Check(Ready with { OutstandingAppUpdates = [], InstalledApps = [], AppCoverage = unread }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, result.Outcome);
+        Assert.AreEqual(CeReason.OtherAccountsAppsNotRead, result.Reason);
+        AssertSubjects(result, "bob", "carol");
+
+        CeAppCoverage allRead = new([new("alice", CeAccountAppsRead.Read)], ["Downloads"], false);
+        Assert.AreEqual(CeCheckOutcome.Pass, Check(Ready with { OutstandingAppUpdates = [], InstalledApps = [], AppCoverage = allRead }, CeCheckId.AppUpdatesInstalled).Outcome);
+
+        CeInstalledApp portable = new("PuTTY", "0.76", NoUpdateSource: true) { Origin = CeAppOrigin.Portable, Where = @"Downloads\putty.exe" };
+        CeCheckResult untracked = Check(Ready with { OutstandingAppUpdates = [], InstalledApps = [portable], AppCoverage = unread }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeReason.AppsWithoutUpdateSource, untracked.Reason, "apps PC Steward found come before accounts it couldn't read");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-10")]
+    public void APortableOrOtherAccountsProgramOutOfSupportFails()
+    {
+        CeInstalledApp otherAccount = new("Python 3.8.10 (64-bit)", "3.8.10", NoUpdateSource: true) { Origin = CeAppOrigin.OtherAccount, Where = "alice" };
+        CeCheckResult result = Check(Ready with { InstalledApps = [otherAccount] }, CeCheckId.UnsupportedSoftwareRemoved);
+        Assert.AreEqual(CeCheckOutcome.Fail, result.Outcome);
+    }
+
+    [TestMethod]
     [TestCategory("FR-CE-04")]
     [DataRow("1.0.0", "1.1.0", true, DisplayName = "newer")]
     [DataRow("1.1.0", "1.1.0", false, DisplayName = "same")]

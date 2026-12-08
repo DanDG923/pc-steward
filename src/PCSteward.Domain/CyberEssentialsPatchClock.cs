@@ -121,7 +121,49 @@ public static class CePatchClock
 /// One installed app as the latest scan listed it. <see cref="NoUpdateSource"/>: no update source identifies it, so PC Steward
 /// can't tell whether an update is waiting for it.
 /// </summary>
-public sealed record CeInstalledApp(string Name, string? Version, bool NoUpdateSource = false);
+public sealed record CeInstalledApp(string Name, string? Version, bool NoUpdateSource = false)
+{
+    /// <summary>FR-CE-10: where PC Steward found it. Apps from the main inventory are <see cref="CeAppOrigin.ThisAccount"/>.</summary>
+    public CeAppOrigin Origin { get; init; }
+
+    /// <summary>FR-CE-10: the other account's name, or the program's path under the folder searched; null for this account's apps.</summary>
+    public string? Where { get; init; }
+}
+
+/// <summary>FR-CE-10: where an installed app was found.</summary>
+public enum CeAppOrigin
+{
+    /// <summary>Installed for everyone, or for the account that ran the check (the main inventory).</summary>
+    ThisAccount,
+    /// <summary>Installed only for another account on this PC.</summary>
+    OtherAccount,
+    /// <summary>A program in a searched folder that no installer registered (a portable app).</summary>
+    Portable
+}
+
+/// <summary>FR-CE-10: whether another account's apps could be read.</summary>
+public enum CeAccountAppsRead
+{
+    Read,
+    /// <summary>The account isn't signed in, so Windows hasn't loaded its settings.</summary>
+    SignedOut,
+    /// <summary>The account is signed in, but Windows only lets that account or an elevated administrator read its settings.</summary>
+    NoAccess
+}
+
+/// <summary>FR-CE-10: an account, other than the one that ran the check, that has signed in to this PC.</summary>
+public sealed record CeOtherAccount(string Name, CeAccountAppsRead Read);
+
+/// <summary>
+/// FR-CE-10: how far the app inventory reached beyond the main scan: every other account that has signed in to this PC and
+/// whether its apps were read, and the folders searched for portable programs.
+/// </summary>
+public sealed record CeAppCoverage(IReadOnlyList<CeOtherAccount> OtherAccounts, IReadOnlyList<string> PortableFolders, bool PortableSearchStopped)
+{
+    /// <summary>The other accounts whose apps couldn't be read, by name, in order.</summary>
+    public string[] UnreadAccounts =>
+        [.. OtherAccounts.Where(account => account.Read != CeAccountAppsRead.Read).Select(account => account.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+}
 
 /// <summary>A product whose maker has stopped security updates, matched by its installed name (and version, where the name has none).</summary>
 public sealed record CeEndOfLifeEntry(string Product, string NamePattern, string? VersionPattern, DateOnly EndOfSupport)

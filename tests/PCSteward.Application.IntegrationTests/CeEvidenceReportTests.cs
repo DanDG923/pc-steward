@@ -47,7 +47,7 @@ public sealed class CeEvidenceReportTests
         StringAssert.Contains(html, "What this check doesn't cover");
         foreach (string item in CeEvidenceReportBuilder.NotCovered)
             StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(item));
-        StringAssert.Contains(html, "Apps installed only for other user accounts");
+        StringAssert.Contains(html, "Apps installed only for another account whose apps PC Steward couldn&#39;t read");
         StringAssert.Contains(html, "checked on 8 December 2026");
         StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(CeReadinessPresenter.CoverageDisclaimer), "always in the report");
         StringAssert.Contains(html, "This PC's apps weren't scanned.");
@@ -63,6 +63,36 @@ public sealed class CeEvidenceReportTests
         StringAssert.Contains(html, "Apps PC Steward can't check for updates");
         StringAssert.Contains(html, "<li>Acme &lt;Editor&gt;</li>");
         Assert.IsFalse(html.Contains("<li>Known App</li>", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-10")]
+    public void TheReportGroupsOtherAccountsAppsAndPortableProgramsAndSaysWhereItLooked()
+    {
+        CeInstalledApp[] apps =
+        [
+            new("Acme Editor", "2", NoUpdateSource: true),
+            new("Zoom", "5.1", NoUpdateSource: true) { Origin = CeAppOrigin.OtherAccount, Where = "alice" },
+            new("PuTTY", "0.76", NoUpdateSource: true) { Origin = CeAppOrigin.Portable, Where = @"Downloads\putty.exe" },
+        ];
+        CeAppCoverage coverage = new([new("alice", CeAccountAppsRead.Read), new("bob", CeAccountAppsRead.SignedOut), new("carol", CeAccountAppsRead.NoAccess)], ["Desktop", "Downloads"], PortableSearchStopped: true);
+        string html = CeEvidenceReportBuilder.Build(Input(updates: []) with { InstalledApps = apps, AppCoverage = coverage }, British, TimeZoneInfo.Utc).Html;
+        StringAssert.Contains(html, "<li>Acme Editor</li>");
+        StringAssert.Contains(html, "Installed only for another account</strong></p>\n<ul>\n<li>Zoom 5.1 (alice)</li>");
+        StringAssert.Contains(html, "<li>PuTTY 0.76 (Downloads\\putty.exe)</li>");
+        StringAssert.Contains(html, "Where PC Steward looked");
+        StringAssert.Contains(html, "<li>Apps installed only for alice.</li>");
+        StringAssert.Contains(html, "Not read: apps installed only for bob, who isn&#39;t signed in.");
+        StringAssert.Contains(html, "Not read: apps installed only for carol.");
+        StringAssert.Contains(html, "Portable programs in Desktop, Downloads, up to 3 folders deep. The search stopped at its limit");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-10")]
+    public void WithoutTheExtraSearchTheReportSaysOnlyThisAccountWasRead()
+    {
+        string html = CeEvidenceReportBuilder.Build(Input(updates: []) with { InstalledApps = [] }, British, TimeZoneInfo.Utc).Html;
+        StringAssert.Contains(html, "Other accounts and portable programs weren't looked at.");
     }
 
     [TestMethod]

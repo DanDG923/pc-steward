@@ -18,7 +18,8 @@ public sealed record CeEvidenceInput(
     IReadOnlyList<CeOutstandingUpdate>? OutstandingUpdates,
     IReadOnlyList<CeFixLogEntry> Fixes,
     IReadOnlyList<CeInstalledApp>? InstalledApps = null,
-    CeScanReconciliation? Scan = null);
+    CeScanReconciliation? Scan = null,
+    CeAppCoverage? AppCoverage = null);
 
 /// <summary>The finished report: a suggested file name and one self-contained HTML document.</summary>
 public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
@@ -36,7 +37,7 @@ public static class CeEvidenceReportBuilder
     public const string PreviewTitle = "Export evidence report";
 
     public const string PreviewWarning =
-        "The report includes this PC's name, its local account names and the names of apps waiting for updates or out of support. Share it only with people who need it, such as your assessor.";
+        "The report includes this PC's name, its local account names, the names of apps waiting for updates, out of support or with no update source, and the folders where portable programs were found. Share it only with people who need it, such as your assessor.";
 
     public const string PreviewBody =
         "PC Steward saves the results of the check shown on this page as a web page. You can open it in any browser and print it to PDF. Nothing is sent anywhere.";
@@ -69,11 +70,11 @@ public static class CeEvidenceReportBuilder
     /// </summary>
     public static IReadOnlyList<string> NotCovered { get; } =
     [
-        "Apps installed only for other user accounts on this PC. PC Steward reads apps installed for everyone and for the account that ran the check.",
-        "Portable apps that aren't installed (PC Steward doesn't scan folders for programs), and runtimes bundled inside another app's folder.",
+        "Apps installed only for another account whose apps PC Steward couldn't read (named under \"Where PC Steward looked\"). Windows lets only that account, or an administrator, read them.",
+        "Portable programs outside the folders searched, programs in files kept only online (such as OneDrive files not on this PC), and runtimes bundled inside another app's folder.",
         "Apps that neither WinGet nor Chocolatey knows (shown as \"No update source\"). Their updates aren't tracked by the 14-day clock.",
         "Drivers and firmware (including BIOS or UEFI).",
-        "Whether each Windows update is installed. PC Steward checks that automatic updates are on and not paused, not the update history.",
+        "Windows updates that Windows Update doesn't list on this PC, for example ones a managed update server hasn't approved.",
         "Vulnerability severity. No severity feed is used: every app update is held to 14 days, counted from its release date where WinGet gives one, otherwise from when PC Steward first saw it, which can be later than its release. An app that skipped versions is counted from the release PC Steward first saw, not the oldest one it missed.",
         $"Software out of support but missing from PC Steward's list ({CeEndOfLifeCatalog.Entries.Count} entries, checked on {CeEndOfLifeCatalog.CheckedOn.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}).",
         "Other devices, network equipment, boundary firewalls and online services, which Cyber Essentials also covers.",
@@ -163,21 +164,54 @@ public static class CeEvidenceReportBuilder
     /// <summary>Second review item 4: the apps no update source knows, named so the owner can confirm each one.</summary>
     private static void AppendAppsWithoutUpdateSource(StringBuilder html, CeEvidenceInput input)
     {
-        string[] untracked = CeReadinessRules.AppsWithoutUpdateSource(input.InstalledApps);
         html.Append("<h3>Apps PC Steward can't check for updates</h3>\n");
         if (input.InstalledApps is null)
         {
             html.Append("<p>This PC's apps weren't scanned.</p>\n");
+            AppendWhereLooked(html, input.AppCoverage);
             return;
         }
+        CeInstalledApp[] untracked = [.. input.InstalledApps.Where(app => app.NoUpdateSource)];
         if (untracked.Length == 0)
-        {
             html.Append("<p>An update source knows every app PC Steward found.</p>\n");
+        else
+        {
+            html.Append("<p>No update source knows these apps, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n");
+            AppendAppList(html, null, untracked.Where(app => app.Origin == CeAppOrigin.ThisAccount), withWhere: false);
+            AppendAppList(html, "Installed only for another account", untracked.Where(app => app.Origin == CeAppOrigin.OtherAccount), withWhere: true);
+            AppendAppList(html, "Portable programs (not installed, found in a folder)", untracked.Where(app => app.Origin == CeAppOrigin.Portable), withWhere: true);
+        }
+        AppendWhereLooked(html, input.AppCoverage);
+    }
+
+    /// <summary>FR-CE-10: names, each once, with the version and (for another account or a portable program) where it was found.</summary>
+    private static void AppendAppList(StringBuilder html, string? heading, IEnumerable<CeInstalledApp> apps, bool withWhere)
+    {
+        string[] lines = [.. apps
+            .Select(app => app.Name + (withWhere && app.Version is { Length: > 0 } version ? " " + version : string.Empty) + (withWhere && app.Where is { Length: > 0 } where ? " (" + where + ")" : string.Empty))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        if (lines.Length == 0) return;
+        if (heading is not null) html.Append("<p><strong>").Append(E(heading)).Append("</strong></p>\n");
+        html.Append("<ul>\n");
+        foreach (string line in lines) html.Append("<li>").Append(E(line)).Append("</li>\n");
+        html.Append("</ul>\n");
+    }
+
+    /// <summary>FR-CE-10: which other accounts' apps were read, and which folders were searched for portable programs.</summary>
+    private static void AppendWhereLooked(StringBuilder html, CeAppCoverage? coverage)
+    {
+        html.Append("<h3>Where PC Steward looked</h3>\n");
+        if (coverage is null)
+        {
+            html.Append("<p>Only apps installed for everyone and for the account that ran the check. Other accounts and portable programs weren't looked at.</p>\n");
             return;
         }
-        html.Append("<p>No update source knows these apps, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n<ul>\n");
-        foreach (string name in untracked) html.Append("<li>").Append(E(name)).Append("</li>\n");
-        html.Append("</ul>\n");
+        html.Append("<ul>\n<li>Apps installed for everyone and for the account that ran the check.</li>\n");
+        if (coverage.OtherAccounts.Count == 0)
+            html.Append("<li>No other account has signed in to this PC.</li>\n");
+        foreach (CeOtherAccount account in coverage.OtherAccounts.OrderBy(account => account.Name, StringComparer.OrdinalIgnoreCase))
+            html.Append("<li>").Append(E(CeAppCoverageText.Account(account))).Append("</li>\n");
+        html.Append("<li>").Append(E(CeAppCoverageText.PortableFolders(coverage))).Append("</li>\n</ul>\n");
     }
 
     /// <summary>FR-CE-08: the comparison with an imported scanner report, when there is one.</summary>

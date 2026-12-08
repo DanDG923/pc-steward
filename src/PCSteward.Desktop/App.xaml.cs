@@ -155,7 +155,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             token => CeReleaseDateRefresh.ReadClockAsync(cancellation => DataOperationLease.RunReadAsync(database.GetCeReleaseDatesToReadAsync, cancellation),
                 new WingetReleaseDateSource(), (answers, cancellation) => DataOperationLease.RunAsync(inner => database.SaveCeReleaseDatesAsync(answers, inner), cancellation),
                 cancellation => DataOperationLease.RunReadAsync(database.GetCeOutstandingUpdatesAsync, cancellation), token),
-            CeSettingsFixComposition.Create());
+            CeSettingsFixComposition.Create(), new PCSteward.Inventory.Windows.WindowsCeAppCoverageSource());
         ActivateWindow(window);
         }
         catch (Exception exception)

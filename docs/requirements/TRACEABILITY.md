@@ -1,3 +1,11 @@
+# V3: other accounts' apps and portable programs (2026-12-08)
+
+`FR-CE-10`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests.OtherAccountsWhoseAppsWerentReadMakeTheCheckConfirmNeverAPass`, `APortableOrOtherAccountsProgramOutOfSupportFails`.
+- `CeAppCoverageTests` (portable programs named from version resources with fallbacks; installers, uninstallers and non-programs left out; merge keeps each account's apps and drops portable copies the inventory lists; unread accounts named once; the Windows search runs on this machine).
+- `CeEvidenceReportTests.TheReportGroupsOtherAccountsAppsAndPortableProgramsAndSaysWhereItLooked`, `WithoutTheExtraSearchTheReportSaysOnlyThisAccountWasRead`.
+
 # V3: unlock length and end-of-support additions (2026-12-08)
 
 `FR-CE-09`, `FR-CE-04`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
