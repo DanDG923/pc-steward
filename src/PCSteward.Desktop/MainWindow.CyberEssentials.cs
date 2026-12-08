@@ -365,7 +365,7 @@ public sealed partial class MainWindow
     private static void AddCyberEssentialsScanComparison(StackPanel panel, CeScanReconciliation scan)
     {
         panel.Children.Add(StewardVisuals.SectionHeading("Compared with a vulnerability scan"));
-        panel.Children.Add(PageCopy(scan.Headline));
+        panel.Children.Add(PageCopy(scan.Headline + " " + CeScanAccuracy.Line(scan)));
         List<FrameworkElement> rows = [];
         foreach (CeScanMatch match in scan.ScannerOnly.Take(50))
         {

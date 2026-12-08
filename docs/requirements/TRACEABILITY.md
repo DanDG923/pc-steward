@@ -1,3 +1,11 @@
+# V3: accuracy harness (2026-12-08)
+
+`FR-CE-11`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `AccuracyHarnessTests` (answers and versions scored the same way everywhere; counts and unset measures; the end-of-support list against `Accuracy/end-of-support-corpus.json`).
+- `CeAccuracyTests` (scan findings shown, missed and extra; the plain-words line; empty comparisons).
+- `CyberEssentialsReadinessTests.SoftwarePastItsEndOfSupportFailsAndFindingNoneIsForReview` now expects Office LTSC 2021 to fail.
+
 # V3: other accounts' apps and portable programs (2026-12-08)
 
 `FR-CE-10`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

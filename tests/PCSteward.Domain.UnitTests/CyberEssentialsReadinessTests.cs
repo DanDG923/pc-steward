@@ -376,7 +376,7 @@ public sealed class CyberEssentialsReadinessTests
         ];
         CeCheckResult found = Check(Ready with { InstalledApps = apps }, CeCheckId.UnsupportedSoftwareRemoved);
         Assert.AreEqual(CeCheckOutcome.Fail, found.Outcome);
-        AssertSubjects(found, "Microsoft .NET Runtime - 6.0.36 (x64)", "Microsoft Office Home and Business 2021", "Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "Node.js");
+        AssertSubjects(found, "Microsoft .NET Runtime - 6.0.36 (x64)", "Microsoft Office Home and Business 2021", "Microsoft Office LTSC Professional Plus 2021", "Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "Node.js");
 
         CeCheckResult beforeEnd = Check(Ready with { InstalledApps = [new("Microsoft Windows Desktop Runtime - 8.0.11 (x64)", "8.0.11")] }, CeCheckId.UnsupportedSoftwareRemoved, new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
         Assert.AreEqual(CeCheckOutcome.Review, beforeEnd.Outcome, ".NET 8 is still supported until 10 November 2026");

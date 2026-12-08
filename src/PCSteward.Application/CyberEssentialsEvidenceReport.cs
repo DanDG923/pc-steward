@@ -218,7 +218,7 @@ public static class CeEvidenceReportBuilder
     private static void AppendScan(StringBuilder html, CeEvidenceInput input)
     {
         if (input.Scan is not { } scan) return;
-        html.Append("<h2>Compared with a vulnerability scan</h2>\n<p>").Append(E(scan.Headline)).Append("</p>\n");
+        html.Append("<h2>Compared with a vulnerability scan</h2>\n<p>").Append(E(scan.Headline)).Append(' ').Append(E(CeScanAccuracy.Line(scan))).Append("</p>\n");
         if (scan.ScannerOnly.Count != 0)
         {
             html.Append("<table class=\"checks\">\n<thead><tr><th>Scanner finding</th><th>Severity</th><th>Detail</th></tr></thead>\n<tbody>\n");

@@ -195,6 +195,8 @@ public static class CeEndOfLifeCatalog
     /// <summary>Oracle JDK, Eclipse Temurin, Azul Zulu and Microsoft's OpenJDK, followed by the feature release number.</summary>
     private const string Jdk = @"^(Java\(TM\) SE Development Kit|Java SE Development Kit|Eclipse Temurin (JDK|JRE)( with Hotspot)?|Zulu|Azul Zulu|Microsoft Build of OpenJDK|OpenJDK)\b[^0-9]*\b(?=[0-9])(?:jdk-?)?";
 
+    private const string Office = @"^Microsoft (Office|Visio|Project)\b.*\b";
+
     private const string DotNet = @"^Microsoft (\.NET(?! Framework)|Windows Desktop|ASP\.NET Core)\b.*?\b";
 
     public static IReadOnlyList<CeEndOfLifeEntry> Entries { get; } =
@@ -222,11 +224,12 @@ public static class CeEndOfLifeCatalog
         new("Node.js 21", @"^Node\.js$", @"^21\.", new(2024, 6, 1)),
         new("Node.js 23", @"^Node\.js$", @"^23\.", new(2025, 6, 1)),
         new("Node.js 25", @"^Node\.js$", @"^25\.", new(2026, 6, 1)),
-        new("Microsoft Office 2010", @"^Microsoft Office\b.*\b2010\b", null, new(2020, 10, 13)),
-        new("Microsoft Office 2013", @"^Microsoft Office\b.*\b2013\b", null, new(2023, 4, 11)),
-        new("Microsoft Office 2016", @"^Microsoft Office\b.*\b2016\b", null, new(2025, 10, 14)),
-        new("Microsoft Office 2019", @"^Microsoft Office\b.*\b2019\b", null, new(2025, 10, 14)),
-        new("Microsoft Office 2021", @"^Microsoft Office (?!LTSC)\b.*\b2021\b", null, new(2026, 10, 13)),
+        // Office, Visio and Project share each version's end date; Office LTSC 2021 ended with Office 2021 (Microsoft lifecycle).
+        new("Microsoft Office 2010", Office + "2010" + @"\b", null, new(2020, 10, 13)),
+        new("Microsoft Office 2013", Office + "2013" + @"\b", null, new(2023, 4, 11)),
+        new("Microsoft Office 2016", Office + "2016" + @"\b", null, new(2025, 10, 14)),
+        new("Microsoft Office 2019", Office + "2019" + @"\b", null, new(2025, 10, 14)),
+        new("Microsoft Office 2021", Office + "2021" + @"\b", null, new(2026, 10, 13)),
         new("Visual C++ 2005 runtime", @"^Microsoft Visual C\+\+ 2005 Redistributable\b", null, new(2016, 4, 12)),
         new("Visual C++ 2008 runtime", @"^Microsoft Visual C\+\+ 2008 Redistributable\b", null, new(2018, 4, 10)),
         new("Visual C++ 2010 runtime", @"^Microsoft Visual C\+\+ 2010\b.*Redistributable\b", null, new(2020, 7, 14)),
