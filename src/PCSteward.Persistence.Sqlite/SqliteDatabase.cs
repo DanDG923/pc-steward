@@ -109,6 +109,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
         // V3 (FR-CE-04, ADR-036 amendment 1): an additive table, created if missing and deliberately not numbered, so a V2 build
         // (which refuses any schema newer than its own) can still open a database V3 has used.
         await CreateCeUpdateClockSchemaAsync(connection, transaction, cancellationToken);
+        await CreateCeFixRecordSchemaAsync(connection, transaction, cancellationToken);
         await ValidateReviewedOperationsSchemaAsync(connection, transaction, cancellationToken);
         await ValidateUpdateDispatchSchemaAsync(connection, transaction, cancellationToken);
         await ValidateDiagnosticSnapshotSchemaAsync(connection, transaction, cancellationToken);

@@ -41,7 +41,12 @@ public sealed partial class MainWindow
     // V3 step 4 (FR-CE-06): what the evidence report needs beyond the results: the Windows facts read with them, and the settings
     // fixes made in this session as the fresh check confirmed them. Kept in memory only, like the results.
     private CeWindowsFacts? ceWindows;
-    private readonly List<CeFixLogEntry> ceFixLog = [];
+    private List<CeFixLogEntry> ceFixLog = [];
+
+    // ADR-037 review: the facts the last check read (the confirmation shows their values and the managed-PC rule uses them), and
+    // the saved record of every settings fix (item 3), which the report lists and the check after a restart completes (item 8).
+    private CeDeviceFacts? ceFacts;
+    private readonly ICeFixRecordStore? ceFixRecords;
 
     /// <summary>
     /// FR-CE-01–03 (ADR-036): the Cyber Essentials readiness check. It reads this PC's settings (no administrator permission, no
@@ -97,7 +102,10 @@ public sealed partial class MainWindow
         if (ceReadiness is { } readiness)
         {
             panel.Children.Add(StewardVisuals.RowCard(readiness.Glyph, readiness.Headline, readiness.Summary, tone: StewardStatus.ToneName(readiness.Tone)));
-            IReadOnlyList<CeFixId> offered = ceResults is null ? [] : CeFixCatalog.Offered(ceResults);
+            IReadOnlyList<CeFixId> offered = ceResults is null ? [] : CeFixCatalog.Offered(ceResults, ceFacts?.Management);
+            // ADR-037 review item 5: an organisation's PC gets the guided steps only, and the page says why.
+            if (ceSettingsFixer is not null && ceFacts?.Management is { IsManaged: true } managed && ceResults is { } checkResults && checkResults.Any(result => CeFixCatalog.For(result) is not null))
+                panel.Children.Add(StewardVisuals.InformationBanner(CeFixPresenter.ManagedTitle, CeFixPresenter.ManagedBody(managed), "neutral"));
             if (ceSettingsFixer is not null && offered.Count > 1)
             {
                 Button fixAll = StewardVisuals.PrimaryButton(CeFixPresenter.FixAllLabel(offered.Count), "Change every setting below that has a one-click fix. You'll see the list first.");
@@ -141,7 +149,7 @@ public sealed partial class MainWindow
         StackPanel content = new() { Spacing = StewardSpacing.Small };
         content.Children.Add(badge);
         content.Children.Add(PageCopy(row.HowToFix));
-        if (row.OneClickFix is { } fix && ceSettingsFixer is not null)
+        if (row.OneClickFix is { } fix && ceSettingsFixer is not null && ceFacts?.Management?.IsManaged != true)
         {
             Button fixButton = StewardVisuals.PrimaryButton(CeFixPresenter.FixLabel + ": " + CeFixPresenter.Name(fix), CeFixPresenter.FixHelp(fix));
             fixButton.IsEnabled = !ceFixing && !ceChecking;
@@ -182,6 +190,8 @@ public sealed partial class MainWindow
             ceResults = CeReadinessRules.Evaluate(facts, now);
             ceReadiness = CeReadinessPresenter.Build(ceResults);
             ceCheckedAt = now;
+            ceFacts = facts;
+            await RefreshCeFixRecordsAsync(ceResults, now);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -203,14 +213,24 @@ public sealed partial class MainWindow
     private async Task ConfirmAndApplyCeFixesAsync(IReadOnlyList<CeFixId> fixes, Button invoker)
     {
         if (ceSettingsFixer is null || ceFixing || ceChecking || !CeFixCatalog.IsCanonicalRequest(fixes)) return;
+        if (ceFacts?.Management?.IsManaged == true) return;
         StackPanel details = new() { Spacing = StewardSpacing.Small };
         details.Children.Add(PageCopy(CeFixPresenter.ConfirmIntro));
+        // ADR-037 review question (b) and item 6: the values the check read, and what the same rules the helper uses would make them.
+        Dictionary<CeFixId, IReadOnlyList<long?>?> shown = [];
         foreach (CeFixId fix in fixes)
         {
+            IReadOnlyList<long?>? now = ceFacts is null ? null : CeFixValues.Read(fix, ceFacts);
+            shown[fix] = now;
             details.Children.Add(new TextBlock { Text = CeFixPresenter.Name(fix), Style = AppStyle("StewardBodyStrongStyle"), TextWrapping = TextWrapping.Wrap });
             details.Children.Add(PageCopy(CeFixPresenter.Change(fix)));
+            details.Children.Add(PageCopy(CeFixPresenter.Plan(fix, now)));
+            if (ceFacts is not null && CeFixPresenter.Warning(fix, ceFacts) is { } warning)
+                details.Children.Add(StewardVisuals.InformationBanner("Lockout", warning, "attention"));
             details.Children.Add(PageCopy(CeFixPresenter.Undo(fix)));
         }
+        if (ceFacts?.Management is not { } management || management.DomainJoined is null || management.EntraJoined is null || management.DeviceManagement is null)
+            details.Children.Add(PageCopy(CeFixPresenter.ManagementUnknown));
         details.Children.Add(PageCopy(CeFixPresenter.ConfirmFooter));
         ContentDialog confirmation = new()
         {
@@ -251,11 +271,57 @@ public sealed partial class MainWindow
             after = ceCheckFailed ? null : ceResults;
         }
 
-        ceFixResult = CeFixPresenter.Result(run, after);
+        ceFixResult = CeFixPresenter.Result(run, after, shown);
         DateTimeOffset fixedAt = DateTimeOffset.UtcNow;
-        ceFixLog.AddRange(ceFixResult.Lines.Select(line => new CeFixLogEntry(fixedAt, line.Fix, line.Verdict)));
+        await SaveCeFixRecordsAsync(run, ceFixResult, fixedAt);
         AnnounceCompletion(OperationAnnouncements.Completed(ceFixResult.Title), "ce-settings-fixed");
         if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
+    }
+
+    /// <summary>
+    /// ADR-037 review item 3: every fix the helper answered for is saved with the values it read before and after. Without a store
+    /// (or if saving fails) the fixes are kept in memory for this session, so the report still lists them.
+    /// </summary>
+    private async Task SaveCeFixRecordsAsync(CeFixRun run, CeFixResultPresentation result, DateTimeOffset fixedAt)
+    {
+        IReadOnlyList<CeFixRecordDraft> drafts = CeFixRecords.Drafts(run, result, fixedAt);
+        if (drafts.Count == 0) return;
+        if (ceFixRecords is not null)
+        {
+            try
+            {
+                await ceFixRecords.SaveCeFixRecordsAsync(drafts, CancellationToken.None);
+                await LoadCeFixLogAsync();
+                return;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
+        }
+        ceFixLog.AddRange(drafts.Select(draft => new CeFixLogEntry(draft.AppliedAtUtc, draft.Fix, draft.Verdict, draft.Before, draft.After)));
+    }
+
+    /// <summary>
+    /// ADR-037 review item 8: a fix that needed a restart is checked again by the first check after one, and its saved verdict
+    /// updated. Then the report's list is read from the saved record.
+    /// </summary>
+    private async Task RefreshCeFixRecordsAsync(IReadOnlyList<CeCheckResult> fresh, DateTimeOffset now)
+    {
+        if (ceFixRecords is null) return;
+        try
+        {
+            IReadOnlyList<CeFixRecord> records = await ceFixRecords.GetCeFixRecordsAsync(CancellationToken.None);
+            DateTimeOffset bootedAt = now - TimeSpan.FromMilliseconds(Environment.TickCount64);
+            IReadOnlyList<CeFixVerdictUpdate> updates = CeFixRecords.AfterRestart(records, fresh, bootedAt, now);
+            if (updates.Count > 0) await ceFixRecords.UpdateCeFixVerdictsAsync(updates, CancellationToken.None);
+            await LoadCeFixLogAsync();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException) { }
+    }
+
+    private async Task LoadCeFixLogAsync()
+    {
+        if (ceFixRecords is null) return;
+        IReadOnlyList<CeFixRecord> records = await ceFixRecords.GetCeFixRecordsAsync(CancellationToken.None);
+        ceFixLog = [.. records.Select(record => new CeFixLogEntry(record.AppliedAtUtc, record.Fix, record.Verdict, record.Before, record.After))];
     }
 
     /// <summary>

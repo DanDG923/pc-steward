@@ -259,6 +259,15 @@ public sealed class CyberEssentialsPresentationTests
         Assert.IsNotNull(facts.LocalAccounts, "local accounts");
         Assert.IsTrue(facts.LocalAccounts.Any(account => account.IsCurrentUser), "the signed-in account is listed");
         Assert.IsNotNull(facts.LockoutThreshold, "lockout threshold");
+        // ADR-037 review items 1 and 5: the full lockout policy and the managed-PC reads. The runner is a workgroup VM, so it
+        // must read as not domain-joined; Dan's VM run confirms the same reads from a standard, unelevated account.
+        Assert.IsNotNull(facts.Lockout, "lockout policy");
+        Assert.AreEqual((uint)facts.LockoutThreshold, facts.Lockout.Threshold);
+        Assert.IsNotNull(facts.Management, "management");
+        Assert.IsNotNull(facts.Management.DomainJoined, "domain join");
+        Assert.IsNotNull(facts.Management.EntraJoined, "Entra join");
+        Assert.IsNotNull(facts.Management.DeviceManagement, "device management");
+        Console.WriteLine($"Runner management: domain={facts.Management.DomainJoined} ({facts.Management.DomainName}), entra={facts.Management.EntraJoined}, mdm={facts.Management.DeviceManagement}; lockout={facts.Lockout}");
         Assert.IsNotNull(facts.UserAccess, "user access");
         Assert.IsNotNull(facts.AutoPlay, "AutoPlay");
         Assert.IsNotNull(facts.WindowsUpdate, "Windows Update");

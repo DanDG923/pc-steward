@@ -5,8 +5,8 @@ using PCSteward.Domain;
 
 namespace PCSteward.Application;
 
-/// <summary>One settings fix made in this session, with when it was confirmed and what the fresh check said.</summary>
-public sealed record CeFixLogEntry(DateTimeOffset AtUtc, CeFixId Fix, CeFixVerdict Verdict);
+/// <summary>One saved settings fix (ADR-037 review item 3): when, which fix, what the fresh check said, and the values the helper read before and after.</summary>
+public sealed record CeFixLogEntry(DateTimeOffset AtUtc, CeFixId Fix, CeFixVerdict Verdict, IReadOnlyList<long?>? Before = null, IReadOnlyList<long?>? After = null);
 
 /// <summary>Everything a report is built from. All values are as PC Steward read them; nothing is looked up again.</summary>
 public sealed record CeEvidenceInput(
@@ -27,7 +27,7 @@ public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
 /// <summary>
 /// FR-CE-06: the dated evidence report. One self-contained HTML page (no script, no external file, no network) that the owner can
 /// keep, print to PDF or give an assessor: when and on which PC the check ran, every check under its control with its result,
-/// finding and the requirement it answers, the 14-day update clock, settings fixes made in this session as the fresh check
+/// finding and the requirement it answers, the 14-day update clock, settings fixes saved on this PC as the fresh check
 /// confirmed them, and a space for the owner to confirm what PC Steward can't decide. Every value is HTML-encoded.
 /// </summary>
 public static class CeEvidenceReportBuilder
@@ -244,13 +244,15 @@ public static class CeEvidenceReportBuilder
             html.Append("<p>No settings were changed with PC Steward before this report was made.</p>\n");
             return;
         }
-        html.Append("<p>Each change was confirmed by the owner, applied with administrator permission, and then checked again.</p>\n");
-        html.Append("<table class=\"checks\">\n<thead><tr><th>When</th><th>Change</th><th>Checked again</th></tr></thead>\n<tbody>\n");
+        html.Append("<p>Each change was confirmed by the owner, applied with administrator permission, and then checked again. Before and After are the values the administrator helper read.</p>\n");
+        html.Append("<table class=\"checks\">\n<thead><tr><th>When</th><th>Change</th><th>Before</th><th>After</th><th>Checked again</th></tr></thead>\n<tbody>\n");
         foreach (CeFixLogEntry entry in input.Fixes.OrderBy(entry => entry.AtUtc))
         {
             bool done = entry.Verdict is CeFixVerdict.Fixed or CeFixVerdict.FixedAfterRestart;
             html.Append("<tr class=\"").Append(done ? "pass" : "fail").Append("\"><td>").Append(E(Local(entry.AtUtc, culture, zone))).Append("</td><td>")
-                .Append(E(CeFixPresenter.Name(entry.Fix))).Append("</td><td>").Append(E(VerdictText(entry.Verdict))).Append("</td></tr>\n");
+                .Append(E(CeFixPresenter.Name(entry.Fix))).Append("</td><td>").Append(E(entry.Before is null ? "Not recorded" : CeFixPresenter.Values(entry.Fix, entry.Before)))
+                .Append("</td><td>").Append(E(entry.After is null ? "Not changed" : CeFixPresenter.Values(entry.Fix, entry.After)))
+                .Append("</td><td>").Append(E(VerdictText(entry.Verdict))).Append("</td></tr>\n");
         }
         html.Append("</tbody>\n</table>\n");
     }

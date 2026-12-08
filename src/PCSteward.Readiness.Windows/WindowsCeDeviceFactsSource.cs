@@ -43,6 +43,8 @@ public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
             AutoPlay = Try(ReadAutoPlay),
             LocalAccounts = Try(() => ReadLocalAccounts(currentSid)),
             LockoutThreshold = Try(LockoutPolicy.ReadThreshold),
+            Lockout = Try(LockoutPolicy.Read),
+            Management = Try(ReadManagement),
             Unlock = Try(ReadUnlock),
             Windows = Try(ReadWindows),
             WindowsUpdate = Try(ReadWindowsUpdate),
@@ -154,6 +156,25 @@ public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
         }
 
         return accounts;
+    }
+
+    /// <summary>
+    /// ADR-037 review item 5: whether an organisation manages this PC, from reads any account can make: the domain join
+    /// (<c>NetGetJoinInformation</c>), a Microsoft Entra ID join (a certificate under <c>CloudDomainJoin\JoinInfo</c>), and an
+    /// active device management enrollment (an <c>Enrollments</c> entry that is enrolled, with a provider and a user).
+    /// </summary>
+    private static CeManagementFacts ReadManagement()
+    {
+        LockoutPolicy.DomainJoin? join = Try(LockoutPolicy.ReadDomainJoin);
+        string[]? entra = RegistryValues.SubKeyNames(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo");
+        const string enrollments = @"SOFTWARE\Microsoft\Enrollments";
+        bool? managed = RegistryValues.SubKeyNames(RegistryHive.LocalMachine, enrollments) is { } entries
+            ? entries.Where(entry => Guid.TryParse(entry, out _)).Any(entry =>
+                RegistryValues.Dword(RegistryHive.LocalMachine, enrollments + "\\" + entry, "EnrollmentState") == 1 &&
+                !string.IsNullOrWhiteSpace(RegistryValues.Text(RegistryHive.LocalMachine, enrollments + "\\" + entry, "ProviderID")) &&
+                !string.IsNullOrWhiteSpace(RegistryValues.Text(RegistryHive.LocalMachine, enrollments + "\\" + entry, "UPN")))
+            : null;
+        return new(join?.Joined, entra is null ? null : entra.Length > 0, managed, join?.Name);
     }
 
     // ---- Security update management ---------------------------------------------------------------------------------------------
@@ -311,12 +332,29 @@ internal static class RegistryValues
 
     internal static string? Text(RegistryHive hive, string path, string name) => Read(hive, path, name) as string;
 
+    /// <summary>The names of a key's subkeys; an empty list when the key isn't there, null when it couldn't be read.</summary>
+    internal static string[]? SubKeyNames(RegistryHive hive, string path)
+    {
+        try
+        {
+            using RegistryKey root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+            using RegistryKey? key = Open(root, path);
+            return key?.GetSubKeyNames() ?? [];
+        }
+        catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return null;
+        }
+    }
+
     private static object? Read(RegistryHive hive, string path, string name)
     {
         using RegistryKey root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
-        using RegistryKey? key = root.OpenSubKey(path, writable: false);
+        using RegistryKey? key = Open(root, path);
         return key?.GetValue(name);
     }
+
+    private static RegistryKey? Open(RegistryKey root, string path) => root.OpenSubKey(path, writable: false);
 }
 
 /// <summary>The account lockout threshold from <c>NetUserModalsGet</c> level 3 on this PC.</summary>
@@ -339,6 +377,38 @@ internal static class LockoutPolicy
         }
     }
 
+    /// <summary>ADR-037 review item 6: the whole <c>USER_MODALS_INFO_3</c> the lockout fix reads (seconds, seconds, attempts).</summary>
+    internal static CeLockoutPolicy? Read()
+    {
+        if (NetUserModalsGet(null, 3, out IntPtr buffer) != Success || buffer == IntPtr.Zero) return null;
+        try
+        {
+            return new(unchecked((uint)Marshal.ReadInt32(buffer, 0)), unchecked((uint)Marshal.ReadInt32(buffer, 4)), unchecked((uint)Marshal.ReadInt32(buffer, ThresholdOffset)));
+        }
+        finally
+        {
+            _ = NetApiBufferFree(buffer);
+        }
+    }
+
+    private const int NetSetupDomainName = 3;
+
+    /// <summary>Whether this PC is joined to a domain, and its name. Any account can call it.</summary>
+    internal static DomainJoin? ReadDomainJoin()
+    {
+        if (NetGetJoinInformation(null, out IntPtr name, out int status) != Success) return null;
+        try
+        {
+            return new(status == NetSetupDomainName, status == NetSetupDomainName && name != IntPtr.Zero ? Marshal.PtrToStringUni(name) : null);
+        }
+        finally
+        {
+            if (name != IntPtr.Zero) _ = NetApiBufferFree(name);
+        }
+    }
+
+    internal sealed record DomainJoin(bool Joined, string? Name);
+
     internal static int? ReadThreshold()
     {
         if (NetUserModalsGet(null, 3, out IntPtr buffer) != Success || buffer == IntPtr.Zero) return null;
@@ -357,6 +427,9 @@ internal static class LockoutPolicy
 
     [DllImport("netapi32.dll", ExactSpelling = true)]
     private static extern int NetApiBufferFree(IntPtr buffer);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int NetGetJoinInformation(string? server, out IntPtr name, out int status);
 }
 
 internal static class ComObjects

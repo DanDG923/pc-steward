@@ -6,7 +6,7 @@ namespace PCSteward.ArchitectureTests;
 
 /// <summary>
 /// FR-CE-01 (ADR-036): the Cyber Essentials readers only read. The project references only Application; its only native calls
-/// are the account lockout read and the buffer free; its only COM classes are the Windows Firewall policy object (get-properties
+/// are the account lockout read, the domain join read (ADR-037 review item 5) and the buffer free; its only COM classes are the Windows Firewall policy object (get-properties
 /// only) and the WMI scripting locator (two fixed queries, no method calls); registry keys are opened read-only; and it never
 /// writes a setting, starts a process, touches files or uses the network. The scheduled host, the elevated helper and the
 /// execution layer never reference it.
@@ -16,7 +16,7 @@ public sealed class ReadinessReaderBoundaryTests
 {
     private const string Project = "PCSteward.Readiness.Windows";
     private static readonly string[] AllowedReferences = ["../PCSteward.Application/PCSteward.Application.csproj"];
-    private static readonly string[] EntryPoints = ["NetUserModalsGet", "NetApiBufferFree"];
+    private static readonly string[] EntryPoints = ["NetUserModalsGet", "NetApiBufferFree", "NetGetJoinInformation"];
     private static readonly string[] ProgIds = ["HNetCfg.FwPolicy2", "WbemScripting.SWbemLocator", "Microsoft.Update.Session", "Microsoft.Update.AutoUpdate"];
     private static readonly string[] Queries =
     [
@@ -46,8 +46,8 @@ public sealed class ReadinessReaderBoundaryTests
 
         CollectionAssert.AreEquivalent(EntryPoints,
             Regex.Matches(code, @"static\s+extern\s+\w+\s+(\w+)\s*\(").Select(match => match.Groups[1].Value).ToArray());
-        Assert.AreEqual(2, Regex.Count(code, @"\[DllImport\(""netapi32\.dll"""));
-        Assert.AreEqual(2, Regex.Count(code, @"\[DllImport\("));
+        Assert.AreEqual(3, Regex.Count(code, @"\[DllImport\(""netapi32\.dll"""));
+        Assert.AreEqual(3, Regex.Count(code, @"\[DllImport\("));
         CollectionAssert.AreEquivalent(ProgIds,
             Regex.Matches(code, @"ProgId\s*=\s*""([^""]+)""").Select(match => match.Groups[1].Value).ToArray());
         Assert.AreEqual(4, Regex.Count(code, @"Type\.GetTypeFromProgID\("));

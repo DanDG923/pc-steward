@@ -9,8 +9,11 @@ namespace PCSteward.Execution;
 /// <summary>The one request of a settings fix session: the launch nonce and one to four fixes, in catalog order.</summary>
 internal sealed record CeSettingsFixRequest(string Nonce, IReadOnlyList<CeFixId> Fixes);
 
-/// <summary>The one response: the launch nonce and, for each fix asked for and in the same order, what the helper did.</summary>
-internal sealed record CeSettingsFixResponse(string Nonce, IReadOnlyList<(CeFixId Fix, CeFixApplyOutcome Outcome)> Results);
+/// <summary>
+/// The one response: the launch nonce and, for each fix asked for and in the same order, what the helper did and the values it
+/// read before and after (ADR-037 review item 3).
+/// </summary>
+internal sealed record CeSettingsFixResponse(string Nonce, IReadOnlyList<CeFixApplyResult> Results);
 
 /// <summary>
 /// FR-CE-05, TM-03/04/13; ADR-037: the pure wire format of the Cyber Essentials settings fix session.
@@ -18,7 +21,9 @@ internal sealed record CeSettingsFixResponse(string Nonce, IReadOnlyList<(CeFixI
 /// <item>Command line: <c>--kind pcsteward-ce-settings-fix --protocol 2 --desktop-pid &lt;n&gt; --pipe &lt;name&gt; --nonce
 /// &lt;64 uppercase hex&gt;</c> (ten arguments, this order only). It carries no fix: the fixes travel only in the request
 /// frame, over the verified pipe.</item>
-/// <item>Request: <c>{"nonce":"…","fixes":["autoplay-off",…]}</c>; response: <c>{"nonce":"…","results":[{"fix":"…","outcome":"…"},…]}</c>.
+/// <item>Request: <c>{"nonce":"…","fixes":["autoplay-off",…]}</c>; response:
+/// <c>{"nonce":"…","results":[{"fix":"…","outcome":"…","before":[n|null,…]|null,"after":[…]|null},…]}</c>, the value lists in
+/// the fixed shape <see cref="CeFixValues"/> gives each fix.
 /// Canonical ASCII JSON, accepted only in the exact bytes its writer makes. Fixes are compiled names: never a path, a value or a
 /// command.</item>
 /// </list>
@@ -34,7 +39,7 @@ internal static partial class CeSettingsFixProtocol
     private static readonly string[] OutcomeCodes = ["applied", "applied-restart-needed", "already-set", "failed"];
     private static readonly HashSet<string> RequestKeys = ["nonce", "fixes"];
     private static readonly HashSet<string> ResponseKeys = ["nonce", "results"];
-    private static readonly HashSet<string> ResultKeys = ["fix", "outcome"];
+    private static readonly HashSet<string> ResultKeys = ["fix", "outcome", "before", "after"];
 
     internal static string Code(CeFixId fix) => Enum.IsDefined(fix) ? FixCodes[(int)fix] : throw new ArgumentOutOfRangeException(nameof(fix));
 
@@ -124,13 +129,37 @@ internal static partial class CeSettingsFixProtocol
     internal static byte[] WriteResponse(CeSettingsFixResponse response)
     {
         ArgumentNullException.ThrowIfNull(response);
-        if (!SelfUpdateHelperProtocol.IsUpperHex64(response.Nonce) || response.Results is null ||
+        if (!SelfUpdateHelperProtocol.IsUpperHex64(response.Nonce) || response.Results is null || response.Results.Any(result => result is null) ||
             !CeFixCatalog.IsCanonicalRequest([.. response.Results.Select(result => result.Fix)]) ||
-            response.Results.Any(result => !Enum.IsDefined(result.Outcome)))
-            throw new ArgumentException("A response needs the launch nonce and one known outcome per fix, in catalog order.", nameof(response));
+            response.Results.Any(result => !Enum.IsDefined(result.Outcome) ||
+                result.Before is not null && !CeFixValues.IsValid(result.Fix, result.Before) ||
+                result.After is not null && !CeFixValues.IsValid(result.Fix, result.After)))
+            throw new ArgumentException("A response needs the launch nonce and one known outcome per fix, in catalog order, with values of the fix's shape.", nameof(response));
         string json = "{\"nonce\":" + Quote(response.Nonce) + ",\"results\":[" +
-            string.Join(",", response.Results.Select(result => "{\"fix\":" + Quote(Code(result.Fix)) + ",\"outcome\":" + Quote(Code(result.Outcome)) + "}")) + "]}";
+            string.Join(",", response.Results.Select(result => "{\"fix\":" + Quote(Code(result.Fix)) + ",\"outcome\":" + Quote(Code(result.Outcome)) +
+                ",\"before\":" + Values(result.Before) + ",\"after\":" + Values(result.After) + "}")) + "]}";
         return Encoding.ASCII.GetBytes(json);
+    }
+
+    private static string Values(IReadOnlyList<long?>? values) => values is null
+        ? "null"
+        : "[" + string.Join(",", values.Select(value => value is { } number ? number.ToString(CultureInfo.InvariantCulture) : "null")) + "]";
+
+    private static bool TryValues(JsonElement element, CeFixId fix, out IReadOnlyList<long?>? values)
+    {
+        values = null;
+        if (element.ValueKind == JsonValueKind.Null) return true;
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() != CeFixValues.Length(fix)) return false;
+        List<long?> read = [];
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Null) read.Add(null);
+            else if (item.ValueKind == JsonValueKind.Number && item.TryGetInt64(out long number)) read.Add(number);
+            else return false;
+        }
+        if (!CeFixValues.IsValid(fix, read)) return false;
+        values = read;
+        return true;
     }
 
     internal static bool TryReadResponse(ReadOnlySpan<byte> bytes, out CeSettingsFixResponse? response)
@@ -145,15 +174,17 @@ internal static partial class CeSettingsFixProtocol
                 if (!KeysAre(fields, ResponseKeys) || !DeploymentCapabilityPolicy.TryString(fields["nonce"], 64, out string nonce) ||
                     fields["results"].ValueKind != JsonValueKind.Array || fields["results"].GetArrayLength() is 0 or > 4)
                     return false;
-                List<(CeFixId, CeFixApplyOutcome)> results = [];
+                List<CeFixApplyResult> results = [];
                 foreach (JsonElement element in fields["results"].EnumerateArray())
                 {
                     if (element.ValueKind != JsonValueKind.Object || !DeploymentCapabilityPolicy.TryCollect(element, out Dictionary<string, JsonElement> entry) ||
                         !KeysAre(entry, ResultKeys) ||
                         !DeploymentCapabilityPolicy.TryString(entry["fix"], 32, out string fix) || Array.IndexOf(FixCodes, fix) is not (int fixIndex and >= 0) ||
-                        !DeploymentCapabilityPolicy.TryString(entry["outcome"], 32, out string outcome) || Array.IndexOf(OutcomeCodes, outcome) is not (int outcomeIndex and >= 0))
+                        !DeploymentCapabilityPolicy.TryString(entry["outcome"], 32, out string outcome) || Array.IndexOf(OutcomeCodes, outcome) is not (int outcomeIndex and >= 0) ||
+                        !TryValues(entry["before"], (CeFixId)fixIndex, out IReadOnlyList<long?>? before) ||
+                        !TryValues(entry["after"], (CeFixId)fixIndex, out IReadOnlyList<long?>? after))
                         return false;
-                    results.Add(((CeFixId)fixIndex, (CeFixApplyOutcome)outcomeIndex));
+                    results.Add(new((CeFixId)fixIndex, (CeFixApplyOutcome)outcomeIndex, before, after));
                 }
                 CeSettingsFixResponse candidate = new(nonce, results);
                 if (!bytes.SequenceEqual(WriteResponse(candidate))) return false;

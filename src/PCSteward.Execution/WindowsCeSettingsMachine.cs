@@ -19,9 +19,9 @@ internal sealed class WindowsCeSettingsMachine : ICeSettingsMachine
     internal const string ConsentPromptValue = "ConsentPromptBehaviorAdmin";
     private const int GuestRid = 501;
 
-    public CeFixApplyOutcome Apply(CeFixId fix)
+    public CeFixApplyResult Apply(CeFixId fix)
     {
-        if (!OperatingSystem.IsWindows()) return CeFixApplyOutcome.Failed;
+        if (!OperatingSystem.IsWindows()) return new(fix, CeFixApplyOutcome.Failed);
         try
         {
             return fix switch
@@ -30,40 +30,60 @@ internal sealed class WindowsCeSettingsMachine : ICeSettingsMachine
                 CeFixId.GuestAccountOff => GuestAccountOff(),
                 CeFixId.LockoutAtTen => LockoutAtTen(),
                 CeFixId.UacOn => UacOn(),
-                _ => CeFixApplyOutcome.Failed
+                _ => new(fix, CeFixApplyOutcome.Failed)
             };
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return CeFixApplyOutcome.Failed;
+            return new(fix, CeFixApplyOutcome.Failed);
         }
     }
 
-    private static CeFixApplyOutcome AutoPlayOff()
+    private static CeFixApplyResult Failed(CeFixId fix, IReadOnlyList<long?>? before = null, IReadOnlyList<long?>? after = null) =>
+        new(fix, CeFixApplyOutcome.Failed, before, after);
+
+    private static CeFixApplyResult AutoPlayOff()
     {
+        const CeFixId fix = CeFixId.AutoPlayOff;
         using RegistryKey machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using RegistryKey? key = machine.CreateSubKey(ExplorerPolicies, writable: true);
-        if (key is null) return CeFixApplyOutcome.Failed;
-        if (!TryReadDword(key, AutoRunValue, out int? current)) return CeFixApplyOutcome.Failed;
-        if (CeFixRules.AutoPlayPolicy(current) is not { } value) return CeFixApplyOutcome.AlreadySet;
-        key.SetValue(AutoRunValue, value, RegistryValueKind.DWord);
-        return TryReadDword(key, AutoRunValue, out int? after) && after == value ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed;
+        if (key is null || !TryReadDword(key, AutoRunValue, out int? current)) return Failed(fix);
+        long?[] before = [current];
+        if (CeFixRules.AutoPlayPolicy(current) is not { } value) return new(fix, CeFixApplyOutcome.AlreadySet, before);
+        try { key.SetValue(AutoRunValue, value, RegistryValueKind.DWord); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return Failed(fix, before); }
+        if (!TryReadDword(key, AutoRunValue, out int? after)) return Failed(fix, before);
+        return new(fix, after == value ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed, before, [after]);
     }
 
-    private static CeFixApplyOutcome UacOn()
+    /// <summary>
+    /// UAC is two values. Each is written only if the rule says so; if the second write fails after the first succeeded, the
+    /// result is Failed and its After shows which value changed (ADR-037 review item 7).
+    /// </summary>
+    private static CeFixApplyResult UacOn()
     {
+        const CeFixId fix = CeFixId.UacOn;
         using RegistryKey machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using RegistryKey? key = machine.OpenSubKey(SystemPolicies, writable: true);
-        if (key is null) return CeFixApplyOutcome.Failed;
-        if (!TryReadDword(key, EnableLuaValue, out int? lua) || !TryReadDword(key, ConsentPromptValue, out int? consent)) return CeFixApplyOutcome.Failed;
-        if (CeFixRules.Uac(lua, consent) is not { } change) return CeFixApplyOutcome.AlreadySet;
-        if (change.EnableLua is { } newLua) key.SetValue(EnableLuaValue, newLua, RegistryValueKind.DWord);
-        if (change.ConsentPromptBehaviorAdmin is { } newConsent) key.SetValue(ConsentPromptValue, newConsent, RegistryValueKind.DWord);
-        if (!TryReadDword(key, EnableLuaValue, out int? luaAfter) || !TryReadDword(key, ConsentPromptValue, out int? consentAfter) ||
-            change.EnableLua is { } wantedLua && luaAfter != wantedLua ||
-            change.ConsentPromptBehaviorAdmin is { } wantedConsent && consentAfter != wantedConsent)
-            return CeFixApplyOutcome.Failed;
-        return change.EnableLua is null ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.AppliedRestartNeeded;
+        if (key is null || !TryReadDword(key, EnableLuaValue, out int? lua) || !TryReadDword(key, ConsentPromptValue, out int? consent)) return Failed(fix);
+        long?[] before = [lua, consent];
+        if (CeFixRules.Uac(lua, consent) is not { } change) return new(fix, CeFixApplyOutcome.AlreadySet, before);
+        bool written = true;
+        try
+        {
+            if (change.EnableLua is { } newLua) key.SetValue(EnableLuaValue, newLua, RegistryValueKind.DWord);
+            if (change.ConsentPromptBehaviorAdmin is { } newConsent) key.SetValue(ConsentPromptValue, newConsent, RegistryValueKind.DWord);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            written = false;
+        }
+        if (!TryReadDword(key, EnableLuaValue, out int? luaAfter) || !TryReadDword(key, ConsentPromptValue, out int? consentAfter)) return Failed(fix, before);
+        long?[] after = [luaAfter, consentAfter];
+        bool matches = (change.EnableLua is not { } wantedLua || luaAfter == wantedLua) &&
+            (change.ConsentPromptBehaviorAdmin is not { } wantedConsent || consentAfter == wantedConsent);
+        if (!written || !matches) return Failed(fix, before, after);
+        return new(fix, change.EnableLua is null ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.AppliedRestartNeeded, before, after);
     }
 
     /// <summary>A missing value reads as null; a value of another kind refuses (it is never overwritten blindly).</summary>
@@ -77,22 +97,27 @@ internal sealed class WindowsCeSettingsMachine : ICeSettingsMachine
         return true;
     }
 
-    private static CeFixApplyOutcome GuestAccountOff()
+    private static CeFixApplyResult GuestAccountOff()
     {
-        if (!TryFindGuest(out string name, out int flags)) return CeFixApplyOutcome.Failed;
-        if (CeFixRules.GuestFlags(flags) is not { } newFlags) return CeFixApplyOutcome.AlreadySet;
+        const CeFixId fix = CeFixId.GuestAccountOff;
+        if (!TryFindGuest(out string name, out int flags)) return Failed(fix);
+        long?[] before = [Disabled(flags)];
+        if (CeFixRules.GuestFlags(flags) is not { } newFlags) return new(fix, CeFixApplyOutcome.AlreadySet, before);
         IntPtr buffer = Marshal.AllocHGlobal(sizeof(int));
         try
         {
             Marshal.WriteInt32(buffer, newFlags);
-            if (NativeMethods.NetUserSetInfo(IntPtr.Zero, name, 1008, buffer, out _) != 0) return CeFixApplyOutcome.Failed;
+            if (NativeMethods.NetUserSetInfo(IntPtr.Zero, name, 1008, buffer, out _) != 0) return Failed(fix, before);
         }
         finally
         {
             Marshal.FreeHGlobal(buffer);
         }
-        return TryFindGuest(out _, out int after) && (after & CeFixRules.AccountDisabledFlag) != 0 ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed;
+        if (!TryFindGuest(out _, out int after)) return Failed(fix, before);
+        return new(fix, Disabled(after) == 1 ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed, before, [Disabled(after)]);
     }
+
+    private static long Disabled(int flags) => (flags & CeFixRules.AccountDisabledFlag) != 0 ? 1 : 0;
 
     /// <summary>The local account with relative ID 501 (the Guest account, under whatever name), from <c>USER_INFO_20</c>.</summary>
     private static bool TryFindGuest(out string name, out int flags)
@@ -127,24 +152,29 @@ internal sealed class WindowsCeSettingsMachine : ICeSettingsMachine
         return false;
     }
 
-    private static CeFixApplyOutcome LockoutAtTen()
+    private static CeFixApplyResult LockoutAtTen()
     {
-        if (!TryReadLockout(out CeLockoutPolicy? current) || current is null) return CeFixApplyOutcome.Failed;
-        if (CeFixRules.Lockout(current) is not { } wanted) return CeFixApplyOutcome.AlreadySet;
+        const CeFixId fix = CeFixId.LockoutAtTen;
+        if (!TryReadLockout(out CeLockoutPolicy? current) || current is null) return Failed(fix);
+        long?[] before = Values(current);
+        if (CeFixRules.Lockout(current) is not { } wanted) return new(fix, CeFixApplyOutcome.AlreadySet, before);
         IntPtr buffer = Marshal.AllocHGlobal(3 * sizeof(uint));
         try
         {
             Marshal.WriteInt32(buffer, 0, unchecked((int)wanted.DurationSeconds));
             Marshal.WriteInt32(buffer, 4, unchecked((int)wanted.ObservationWindowSeconds));
             Marshal.WriteInt32(buffer, 8, unchecked((int)wanted.Threshold));
-            if (NativeMethods.NetUserModalsSet(IntPtr.Zero, 3, buffer, out _) != 0) return CeFixApplyOutcome.Failed;
+            if (NativeMethods.NetUserModalsSet(IntPtr.Zero, 3, buffer, out _) != 0) return Failed(fix, before);
         }
         finally
         {
             Marshal.FreeHGlobal(buffer);
         }
-        return TryReadLockout(out CeLockoutPolicy? after) && after == wanted ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed;
+        if (!TryReadLockout(out CeLockoutPolicy? after) || after is null) return Failed(fix, before);
+        return new(fix, after == wanted ? CeFixApplyOutcome.Applied : CeFixApplyOutcome.Failed, before, Values(after));
     }
+
+    private static long?[] Values(CeLockoutPolicy policy) => [policy.DurationSeconds, policy.ObservationWindowSeconds, policy.Threshold];
 
     /// <summary><c>USER_MODALS_INFO_3</c>: duration, observation window, threshold.</summary>
     private static bool TryReadLockout(out CeLockoutPolicy? policy)

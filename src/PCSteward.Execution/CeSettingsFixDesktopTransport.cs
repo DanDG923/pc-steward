@@ -119,7 +119,7 @@ internal sealed class CeSettingsFixDesktopTransport : ICeSettingsFixer
             if (exchange.Outcome != ReviewedHelperTransportOutcome.ResponseFrameReceived ||
                 !CeSettingsFixProtocol.TryAcceptResponse(exchange.ResponseFrame, request, out CeSettingsFixResponse? response) || response is null)
                 return exchange.Outcome == ReviewedHelperTransportOutcome.HelperStartedRequestNotWritten ? NotStarted() : new(CeFixRunOutcome.NoValidAnswer, []);
-            return new(CeFixRunOutcome.Completed, [.. response.Results.Select(result => new CeFixApplied(result.Fix, result.Outcome))]);
+            return new(CeFixRunOutcome.Completed, [.. response.Results.Select(result => new CeFixApplied(result.Fix, result.Outcome, result.Before, result.After))]);
         }
     }
 

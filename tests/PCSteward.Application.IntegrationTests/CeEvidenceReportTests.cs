@@ -100,12 +100,14 @@ public sealed class CeEvidenceReportTests
     public void TheReportShowsTheClockAndOnlyWhatTheFreshCheckConfirmed()
     {
         CeOutstandingUpdate overdue = new("winget", "Vendor.App", "Vendor App", "1.0", "1.1", CheckedAt.AddDays(-20));
-        CeFixLogEntry[] fixes = [new(CheckedAt.AddMinutes(-5), CeFixId.AutoPlayOff, CeFixVerdict.Fixed), new(CheckedAt.AddMinutes(-4), CeFixId.UacOn, CeFixVerdict.StillFailing)];
+        CeFixLogEntry[] fixes = [new(CheckedAt.AddMinutes(-5), CeFixId.AutoPlayOff, CeFixVerdict.Fixed, [145], [255]), new(CheckedAt.AddMinutes(-4), CeFixId.UacOn, CeFixVerdict.StillFailing)];
         string html = CeEvidenceReportBuilder.Build(Input(fixes, [overdue]), British, TimeZoneInfo.Utc).Html;
         StringAssert.Contains(html, "Vendor App");
         StringAssert.Contains(html, "Overdue by 6 days");
-        StringAssert.Contains(html, "Turn off AutoPlay</td><td>Confirmed");
-        StringAssert.Contains(html, "Turn on User Account Control</td><td>Still failing");
+        // ADR-037 review item 3: each saved fix shows the values the helper read before and after.
+        StringAssert.Contains(html, "<th>Before</th><th>After</th>");
+        StringAssert.Contains(html, "Turn off AutoPlay</td><td>NoDriveTypeAutoRun is 145 (0x91)</td><td>NoDriveTypeAutoRun is 255 (0xFF)</td><td>Confirmed");
+        StringAssert.Contains(html, "Turn on User Account Control</td><td>Not recorded</td><td>Not changed</td><td>Still failing");
     }
 
     [TestMethod]

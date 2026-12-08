@@ -188,6 +188,10 @@ public sealed record CeDeviceFacts
     public IReadOnlyList<CeLocalAccount>? LocalAccounts { get; init; }
     /// <summary>Failed sign-ins before the account locks; 0 means it never locks.</summary>
     public int? LockoutThreshold { get; init; }
+    /// <summary>ADR-037 review item 6: the whole lockout policy the lockout fix reads; null when it couldn't be read.</summary>
+    public CeLockoutPolicy? Lockout { get; init; }
+    /// <summary>ADR-037 review item 5: whether an organisation manages this PC; null when it couldn't be read.</summary>
+    public CeManagementFacts? Management { get; init; }
     public CeWindowsFacts? Windows { get; init; }
     public CeWindowsUpdateFacts? WindowsUpdate { get; init; }
     /// <summary>FR-CE-09: the shortest PIN and local password Windows allows; null when they couldn't be read.</summary>

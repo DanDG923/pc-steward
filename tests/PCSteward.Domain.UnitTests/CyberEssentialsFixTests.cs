@@ -88,16 +88,150 @@ public sealed class CyberEssentialsFixTests
     }
 
     [TestMethod]
-    public void TheLockoutRuleNeverLoosensAStricterThreshold()
+    public void TheLockoutRuleNeverLoosensAStricterSetting()
     {
         Assert.IsNull(CeFixRules.Lockout(new(1800, 1800, 5)), "5 is stricter than 10: left alone");
         Assert.IsNull(CeFixRules.Lockout(new(600, 600, 10)));
-        Assert.AreEqual(new CeLockoutPolicy(600, 600, 10), CeFixRules.Lockout(new(0, 0, 0)), "no lockout time set: 10 minutes");
+        Assert.AreEqual(new CeLockoutPolicy(0, 600, 10), CeFixRules.Lockout(new(0, 0, 0)), "0 may be \"until an administrator unlocks\": kept");
         Assert.AreEqual(new CeLockoutPolicy(1800, 1800, 10), CeFixRules.Lockout(new(1800, 1800, 0)), "an existing time is kept");
         Assert.AreEqual(new CeLockoutPolicy(900, 600, 10), CeFixRules.Lockout(new(900, 0, 50)));
-        Assert.AreEqual(new CeLockoutPolicy(300, 300, 10), CeFixRules.Lockout(new(300, 1800, 0)), "the reset window can't outlast the lockout");
+        Assert.AreEqual(new CeLockoutPolicy(1800, 1800, 10), CeFixRules.Lockout(new(300, 1800, 0)), "the duration rises to the window, never the reverse");
         Assert.AreEqual(new CeLockoutPolicy(CeFixRules.Forever, 1800, 10), CeFixRules.Lockout(new(CeFixRules.Forever, 1800, 0)), "an admin-unlock lockout is kept");
+        Assert.IsTrue(new CeLockoutPolicy(0, 600, 0).UntilAdministratorUnlocks);
+        Assert.IsTrue(new CeLockoutPolicy(CeFixRules.Forever, 600, 0).UntilAdministratorUnlocks);
+        Assert.IsFalse(new CeLockoutPolicy(600, 600, 0).UntilAdministratorUnlocks);
     }
+
+    // ---- ADR-037 review item 2: "never weaker", for every starting state ----------------------------------------------------
+
+    private static readonly uint[] LockoutSamples = [0, 1, 59, 60, 300, 599, 600, 601, 1800, 86_400, 5_999_940, int.MaxValue, CeFixRules.Forever - 1, CeFixRules.Forever];
+    private static readonly int?[] DwordSamples = [null, int.MinValue, -1, 0, 1, 2, 3, 4, 5, 6, 0x91, 0xFE, 0xFF, 0x100, 0x1FF, 0x7FFF_FFFF];
+
+    /// <summary>Lockout strictness, independent of the rule: a lower non-zero threshold, a longer lockout and a longer window are stricter.</summary>
+    private static ulong ThresholdLooseness(uint threshold) => threshold == 0 ? ulong.MaxValue : threshold;
+    private static ulong DurationStrength(uint duration) => duration is 0 or CeFixRules.Forever ? ulong.MaxValue : duration;
+
+    [TestMethod]
+    public void TheLockoutFixIsNeverWeakerFromAnyStartingState()
+    {
+        int written = 0;
+        foreach (uint duration in LockoutSamples)
+            foreach (uint window in LockoutSamples)
+                foreach (uint threshold in LockoutSamples)
+                {
+                    CeLockoutPolicy before = new(duration, window, threshold);
+                    if (CeFixRules.Lockout(before) is not { } after)
+                    {
+                        Assert.IsTrue(threshold is >= 1 and <= 10, $"{before} needs the fix");
+                        continue;
+                    }
+                    written++;
+                    Assert.AreEqual(10u, after.Threshold);
+                    Assert.IsLessThanOrEqualTo(ThresholdLooseness(before.Threshold), ThresholdLooseness(after.Threshold), $"threshold from {before}");
+                    Assert.IsGreaterThanOrEqualTo(DurationStrength(before.DurationSeconds), DurationStrength(after.DurationSeconds), $"duration from {before}");
+                    Assert.IsGreaterThanOrEqualTo(before.ObservationWindowSeconds, after.ObservationWindowSeconds, $"window from {before}");
+                    Assert.IsTrue(after.UntilAdministratorUnlocks || after.ObservationWindowSeconds <= after.DurationSeconds
+                        || before.ObservationWindowSeconds > CeFixRules.MaximumTimedLockoutSeconds, $"Windows accepts {after}");
+                    Assert.AreEqual(before.UntilAdministratorUnlocks, after.UntilAdministratorUnlocks, $"an administrator-only unlock is never changed, from {before}");
+                    Assert.IsNull(CeFixRules.Lockout(after), $"{after} is settled");
+                }
+        Assert.IsGreaterThan(1000, written);
+    }
+
+    [TestMethod]
+    public void TheAutoPlayFixOnlyAddsDriveTypesFromAnyStartingState()
+    {
+        foreach (int? before in DwordSamples)
+        {
+            if (CeFixRules.AutoPlayPolicy(before) is not { } after)
+            {
+                Assert.AreEqual(0xFF, before!.Value & 0xFF, $"{before} needs the fix");
+                continue;
+            }
+            Assert.AreEqual(0xFF, after & 0xFF);
+            Assert.AreEqual(before ?? 0, after & (before ?? 0), $"every bit of {before} is kept");
+            Assert.IsNull(CeFixRules.AutoPlayPolicy(after));
+        }
+    }
+
+    [TestMethod]
+    public void TheGuestFixOnlyAddsTheDisabledFlagFromAnyStartingState()
+    {
+        foreach (int? sample in DwordSamples)
+        {
+            int before = sample ?? 0;
+            if (CeFixRules.GuestFlags(before) is not { } after)
+            {
+                Assert.AreNotEqual(0, before & CeFixRules.AccountDisabledFlag);
+                continue;
+            }
+            Assert.AreEqual(before | CeFixRules.AccountDisabledFlag, after);
+        }
+    }
+
+    [TestMethod]
+    public void TheUacFixChangesOnlyTheOffValuesFromAnyStartingState()
+    {
+        foreach (int? lua in DwordSamples)
+            foreach (int? consent in DwordSamples)
+            {
+                CeUacChange? change = CeFixRules.Uac(lua, consent);
+                Assert.AreEqual(lua == 0 ? 1 : null, change?.EnableLua, $"EnableLUA from {lua}");
+                Assert.AreEqual(consent == 0 ? 5 : null, change?.ConsentPromptBehaviorAdmin, $"ConsentPromptBehaviorAdmin from {consent}: only 'elevate without prompting' changes");
+                Assert.AreEqual(lua != 0 && consent != 0, change is null);
+            }
+    }
+
+    [TestMethod]
+    public void PlannedValuesFollowTheRulesAndKeepTheirShape()
+    {
+        CollectionAssert.AreEqual(new long?[] { 0xFF }, CeFixValues.Planned(CeFixId.AutoPlayOff, [0x91])!.ToArray());
+        Assert.IsNull(CeFixValues.Planned(CeFixId.AutoPlayOff, [0xFF]));
+        CollectionAssert.AreEqual(new long?[] { 1 }, CeFixValues.Planned(CeFixId.GuestAccountOff, [0])!.ToArray());
+        Assert.IsNull(CeFixValues.Planned(CeFixId.GuestAccountOff, [1]));
+        CollectionAssert.AreEqual(new long?[] { 1800, 1800, 10 }, CeFixValues.Planned(CeFixId.LockoutAtTen, [300, 1800, 0])!.ToArray());
+        CollectionAssert.AreEqual(new long?[] { 1, 2 }, CeFixValues.Planned(CeFixId.UacOn, [0, 2])!.ToArray());
+        CollectionAssert.AreEqual(new long?[] { null, 5 }, CeFixValues.Planned(CeFixId.UacOn, [null, 0])!.ToArray());
+        Assert.IsFalse(CeFixValues.IsValid(CeFixId.LockoutAtTen, [1, 2]));
+        Assert.IsFalse(CeFixValues.IsValid(CeFixId.LockoutAtTen, [null, 2, 3]));
+        Assert.IsFalse(CeFixValues.IsValid(CeFixId.GuestAccountOff, [2]));
+        Assert.IsFalse(CeFixValues.IsValid(CeFixId.UacOn, [1L + int.MaxValue, 0]));
+        Assert.ThrowsExactly<ArgumentException>(() => CeFixValues.Planned(CeFixId.UacOn, [1]));
+    }
+
+    [TestMethod]
+    public void TheDesktopReadsTheSameValuesTheFixDoes()
+    {
+        CeDeviceFacts facts = new()
+        {
+            AutoPlay = new(0x91, 0xFF, 1),
+            LocalAccounts = [new("Visitor", 501, true, false)],
+            Lockout = new(1800, 1800, 0),
+            UserAccess = new(true, 0, 5),
+        };
+        CollectionAssert.AreEqual(new long?[] { 0x91 }, CeFixValues.Read(CeFixId.AutoPlayOff, facts)!.ToArray(), "the machine-wide policy, which the fix writes");
+        CollectionAssert.AreEqual(new long?[] { 0 }, CeFixValues.Read(CeFixId.GuestAccountOff, facts)!.ToArray(), "by relative ID 501, whatever its name");
+        CollectionAssert.AreEqual(new long?[] { 1800, 1800, 0 }, CeFixValues.Read(CeFixId.LockoutAtTen, facts)!.ToArray());
+        CollectionAssert.AreEqual(new long?[] { 0, 5 }, CeFixValues.Read(CeFixId.UacOn, facts)!.ToArray());
+        Assert.IsNull(CeFixValues.Read(CeFixId.LockoutAtTen, new CeDeviceFacts()));
+        foreach (CeFixId fix in CeFixCatalog.All) Assert.IsTrue(CeFixValues.IsValid(fix, CeFixValues.Read(fix, facts)), fix.ToString());
+    }
+
+    [TestMethod]
+    public void AManagedPcIsOfferedNoFixes()
+    {
+        CeCheckResult[] failing = [Result(CeCheckId.AutoPlayOff, CeCheckOutcome.Fail, CeReason.AutoPlayEnabled)];
+        Assert.AreEqual(0, CeFixCatalog.Offered(failing, new(true, false, false, "CONTOSO")).Count);
+        Assert.AreEqual(0, CeFixCatalog.Offered(failing, new(false, true, null)).Count);
+        Assert.AreEqual(0, CeFixCatalog.Offered(failing, new(null, null, true)).Count);
+        Assert.AreEqual(1, CeFixCatalog.Offered(failing, new(false, false, false)).Count);
+        Assert.AreEqual(1, CeFixCatalog.Offered(failing, new(null, null, null)).Count, "unread isn't managed; the dialog says it couldn't tell");
+        Assert.AreEqual(1, CeFixCatalog.Offered(failing).Count);
+    }
+
+    [TestMethod]
+    public void TheLockoutFixStaysOnOfferIfNeverLockingBecomesConfirm() =>
+        Assert.AreEqual(CeFixId.LockoutAtTen, CeFixCatalog.For(Result(CeCheckId.UnlockLockout, CeCheckOutcome.Review, CeReason.LockoutNever)));
 
     [TestMethod]
     public void UacValuesAreWrittenOnlyWhenOff()

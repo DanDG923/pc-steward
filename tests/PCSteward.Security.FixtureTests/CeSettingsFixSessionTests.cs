@@ -62,10 +62,28 @@ public sealed class CeSettingsFixSessionTests
         })
             Assert.IsFalse(CeSettingsFixProtocol.TryReadRequest(Encoding.ASCII.GetBytes(bad), out _), bad);
 
-        CeSettingsFixResponse response = new(Nonce, [(CeFixId.AutoPlayOff, CeFixApplyOutcome.Applied), (CeFixId.UacOn, CeFixApplyOutcome.AppliedRestartNeeded)]);
+        CeSettingsFixResponse response = new(Nonce, [new(CeFixId.AutoPlayOff, CeFixApplyOutcome.Applied, [null], [255]), new(CeFixId.UacOn, CeFixApplyOutcome.AppliedRestartNeeded, [0, 5], [1, 5])]);
         byte[] frame = CeSettingsFixProtocol.WriteResponse(response);
-        Assert.AreEqual("{\"nonce\":\"" + Nonce + "\",\"results\":[{\"fix\":\"autoplay-off\",\"outcome\":\"applied\"},{\"fix\":\"uac-on\",\"outcome\":\"applied-restart-needed\"}]}",
+        Assert.AreEqual("{\"nonce\":\"" + Nonce + "\",\"results\":[{\"fix\":\"autoplay-off\",\"outcome\":\"applied\",\"before\":[null],\"after\":[255]}," +
+            "{\"fix\":\"uac-on\",\"outcome\":\"applied-restart-needed\",\"before\":[0,5],\"after\":[1,5]}]}",
             Encoding.ASCII.GetString(frame));
+        Assert.IsTrue(CeSettingsFixProtocol.TryReadResponse(frame, out CeSettingsFixResponse? roundTrip));
+        CollectionAssert.AreEqual(new long?[] { 0, 5 }, roundTrip!.Results[1].Before!.ToArray());
+
+        string head = "{\"nonce\":\"" + Nonce + "\",\"results\":[{\"fix\":\"lockout-at-ten\",\"outcome\":\"applied\",";
+        foreach (string bad in new[]
+        {
+            head + "\"before\":[0,0],\"after\":null}]}",
+            head + "\"before\":[0,0,-1],\"after\":null}]}",
+            head + "\"before\":[0,0,4294967296],\"after\":null}]}",
+            head + "\"before\":[0,0,\"0\"],\"after\":null}]}",
+            head + "\"before\":[0,0,1.5],\"after\":null}]}",
+            head + "\"before\":[0,0,0]}]}",
+            head + "\"before\":[0,0,0],\"after\":null,\"path\":\"HKLM\"}]}",
+        })
+            Assert.IsFalse(CeSettingsFixProtocol.TryReadResponse(Encoding.ASCII.GetBytes(bad), out _), bad);
+        Assert.IsTrue(CeSettingsFixProtocol.TryReadResponse(Encoding.ASCII.GetBytes(head + "\"before\":[4294967295,600,0],\"after\":null}]}"), out _), "TIMEQ_FOREVER fits");
+        Assert.ThrowsExactly<ArgumentException>(() => CeSettingsFixProtocol.WriteResponse(new(Nonce, [new(CeFixId.UacOn, CeFixApplyOutcome.Applied, [1])])));
         CeSettingsFixRequest asked = new(Nonce, AutoPlayAndUac);
         Assert.IsTrue(CeSettingsFixProtocol.TryAcceptResponse(frame, asked, out _));
         Assert.IsFalse(CeSettingsFixProtocol.TryAcceptResponse(frame, new(Nonce, [CeFixId.AutoPlayOff]), out _), "an answer for fixes not asked for");
@@ -73,16 +91,17 @@ public sealed class CeSettingsFixSessionTests
     }
 
     [TestMethod]
-    public async Task TheSessionAppliesEachNamedFixOnceInOrderAndAnswersForEach()
+    public async Task TheSessionAppliesEachNamedFixOnceInOrderAndAnswersForEachEvenAfterOneFails()
     {
-        FakeMachine machine = new(CeFixApplyOutcome.Applied, CeFixApplyOutcome.AlreadySet);
+        FakeMachine machine = new(CeFixApplyOutcome.Failed, CeFixApplyOutcome.AlreadySet);
         (CeSettingsFixSessionResult result, CeSettingsFixResponse? response) =
             await RunAsync(machine, CeSettingsFixProtocol.WriteRequest(new(Nonce, AutoPlayAndUac)));
         Assert.AreEqual(CeSettingsFixSessionExit.ResponseWritten, result.Exit);
         CollectionAssert.AreEqual(AutoPlayAndUac, machine.Applied);
         Assert.IsNotNull(response);
-        Assert.AreEqual((CeFixId.AutoPlayOff, CeFixApplyOutcome.Applied), response.Results[0]);
-        Assert.AreEqual((CeFixId.UacOn, CeFixApplyOutcome.AlreadySet), response.Results[1]);
+        Assert.AreEqual(new CeFixApplyResult(CeFixId.AutoPlayOff, CeFixApplyOutcome.Failed), response.Results[0] with { Before = null }, "the first fails");
+        Assert.AreEqual(CeFixApplyOutcome.AlreadySet, response.Results[1].Outcome, "and the second still runs (review question a)");
+        CollectionAssert.AreEqual(new long?[] { 1, 5 }, response.Results[1].Before!.ToArray(), "with the value it read");
     }
 
     [TestMethod]
@@ -92,7 +111,7 @@ public sealed class CeSettingsFixSessionTests
         (CeSettingsFixSessionResult result, CeSettingsFixResponse? response) =
             await RunAsync(machine, CeSettingsFixProtocol.WriteRequest(new(Nonce, [CeFixId.LockoutAtTen])));
         Assert.AreEqual(CeSettingsFixSessionExit.ResponseWritten, result.Exit);
-        Assert.AreEqual((CeFixId.LockoutAtTen, CeFixApplyOutcome.Failed), response!.Results.Single());
+        Assert.AreEqual(new CeFixApplyResult(CeFixId.LockoutAtTen, CeFixApplyOutcome.Failed), response!.Results.Single());
     }
 
     [TestMethod]
@@ -112,7 +131,7 @@ public sealed class CeSettingsFixSessionTests
         }
     }
 
-    private static async Task<(CeSettingsFixSessionResult Result, CeSettingsFixResponse? Response)> RunAsync(FakeMachine machine, byte[] request)
+    private static async Task<(CeSettingsFixSessionResult Result, CeSettingsFixResponse? Response)> RunAsync(ICeSettingsMachine machine, byte[] request)
     {
         string name = "pcsteward-test-" + Guid.NewGuid().ToString("N");
         await using NamedPipeServerStream server = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 64 * 1024, 64 * 1024);
@@ -136,18 +155,38 @@ public sealed class CeSettingsFixSessionTests
         return copy;
     }
 
-    /// <summary>Records each fix applied and answers with the next scripted outcome; null throws, as a Windows fault would.</summary>
+    /// <summary>
+    /// Records each fix applied and answers with the next scripted outcome and values of the fix's shape; null throws, as a Windows
+    /// fault would. A fix that reports for another fix, or values of the wrong shape, is turned into Failed by the session.
+    /// </summary>
     private sealed class FakeMachine(params CeFixApplyOutcome?[] outcomes) : ICeSettingsMachine
     {
         private int next;
 
         internal List<CeFixId> Applied { get; } = [];
 
-        public CeFixApplyOutcome Apply(CeFixId fix)
+        public CeFixApplyResult Apply(CeFixId fix)
         {
             Applied.Add(fix);
-            CeFixApplyOutcome? outcome = outcomes[Math.Min(next++, outcomes.Length - 1)];
-            return outcome ?? throw new InvalidOperationException("fault");
+            CeFixApplyOutcome outcome = outcomes[Math.Min(next++, outcomes.Length - 1)] ?? throw new InvalidOperationException("fault");
+            long?[] before = fix switch { CeFixId.AutoPlayOff => [0x91], CeFixId.GuestAccountOff => [0], CeFixId.LockoutAtTen => [1800, 1800, 0], _ => [1, 5] };
+            return new(fix, outcome, before);
         }
+    }
+
+    [TestMethod]
+    public async Task AResultOfTheWrongShapeIsReportedAsFailed()
+    {
+        WrongShapeMachine machine = new();
+        (_, CeSettingsFixResponse? response) = await RunAsync(machine, CeSettingsFixProtocol.WriteRequest(new(Nonce, AutoPlayAndUac)));
+        Assert.AreEqual(new CeFixApplyResult(CeFixId.AutoPlayOff, CeFixApplyOutcome.Failed), response!.Results[0], "a result for another fix");
+        Assert.AreEqual(new CeFixApplyResult(CeFixId.UacOn, CeFixApplyOutcome.Failed), response.Results[1], "values of the wrong shape");
+    }
+
+    private sealed class WrongShapeMachine : ICeSettingsMachine
+    {
+        public CeFixApplyResult Apply(CeFixId fix) => fix == CeFixId.AutoPlayOff
+            ? new(CeFixId.UacOn, CeFixApplyOutcome.Applied)
+            : new(fix, CeFixApplyOutcome.Applied, [1, 2, 3]);
     }
 }

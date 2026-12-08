@@ -7,12 +7,13 @@ namespace PCSteward.Execution;
 /// <summary>
 /// The machine side of the settings fix session (ADR-037). Each member reads the setting, decides with <see cref="CeFixRules"/>,
 /// writes only when the rule says so, and reads the setting back. It must not throw: any failure is
-/// <see cref="CeFixApplyOutcome.Failed"/>. The Windows implementation is <see cref="WindowsCeSettingsMachine"/>; fixture tests
+/// <see cref="CeFixApplyOutcome.Failed"/>. It reports the values it read before writing and read back after (ADR-037 review
+/// item 3). The Windows implementation is <see cref="WindowsCeSettingsMachine"/>; fixture tests
 /// substitute a fake.
 /// </summary>
 internal interface ICeSettingsMachine
 {
-    CeFixApplyOutcome Apply(CeFixId fix);
+    CeFixApplyResult Apply(CeFixId fix);
 }
 
 /// <summary>What the session did with the pipe.</summary>
@@ -50,17 +51,18 @@ internal static class CeSettingsFixSession
         CeSettingsFixRequest? request = await ReadRequestAsync(pipe, nonce, budgets.FrameRead, clock, cancellationToken).ConfigureAwait(false);
         if (request is null) return new(CeSettingsFixSessionExit.NoResponse, null, "request-not-correlated");
 
-        List<(CeFixId, CeFixApplyOutcome)> results = [];
+        // ADR-037 review question (a): fixes are independent settings, so one that fails doesn't stop the rest; each is reported.
+        List<CeFixApplyResult> results = [];
         foreach (CeFixId fix in request.Fixes)
         {
-            CeFixApplyOutcome outcome;
-            try { outcome = machine.Apply(fix); }
-            catch (Exception exception) when (exception is not OutOfMemoryException) { outcome = CeFixApplyOutcome.Failed; }
-            results.Add((fix, Enum.IsDefined(outcome) ? outcome : CeFixApplyOutcome.Failed));
+            CeFixApplyResult result;
+            try { result = machine.Apply(fix); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { result = new(fix, CeFixApplyOutcome.Failed); }
+            results.Add(Sanitised(fix, result));
         }
 
         CeSettingsFixResponse response = new(request.Nonce, results);
-        string diagnostic = string.Join("; ", results.Select(result => CeSettingsFixProtocol.Code(result.Item1) + ":" + CeSettingsFixProtocol.Code(result.Item2)));
+        string diagnostic = string.Join("; ", results.Select(result => CeSettingsFixProtocol.Code(result.Fix) + ":" + CeSettingsFixProtocol.Code(result.Outcome)));
         byte[] frame;
         try { frame = CeSettingsFixProtocol.WriteResponse(response); }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -77,6 +79,15 @@ internal static class CeSettingsFixSession
         {
             return new(CeSettingsFixSessionExit.ResponseWriteFailed, response, diagnostic);
         }
+    }
+
+    /// <summary>A result for another fix, an unknown outcome or values of the wrong shape is reported as Failed with no values.</summary>
+    private static CeFixApplyResult Sanitised(CeFixId fix, CeFixApplyResult? result)
+    {
+        if (result is null || result.Fix != fix || !Enum.IsDefined(result.Outcome)) return new(fix, CeFixApplyOutcome.Failed);
+        bool beforeOk = result.Before is null || CeFixValues.IsValid(fix, result.Before);
+        bool afterOk = result.After is null || CeFixValues.IsValid(fix, result.After);
+        return beforeOk && afterOk ? result : new(fix, CeFixApplyOutcome.Failed);
     }
 
     private static async Task<CeSettingsFixRequest?> ReadRequestAsync(Stream pipe, string nonce, TimeSpan budget, TimeProvider clock,
