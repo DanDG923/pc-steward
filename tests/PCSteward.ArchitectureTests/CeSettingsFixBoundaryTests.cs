@@ -11,6 +11,8 @@ namespace PCSteward.ArchitectureTests;
 public sealed class CeSettingsFixBoundaryTests
 {
     private static readonly string[] PureFiles = ["CeSettingsFixProtocol.cs", "CeSettingsFixSession.cs"];
+    private static readonly string[] WrittenValues = ["AutoRunValue", "ConsentPromptValue", "EnableLuaValue"];
+    private static readonly string[] MachineBuilders = ["CeSettingsFixHelperBootstrap.cs"];
 
     [TestMethod]
     public void TheMachineWritesOnlyTheFixedSettings()
@@ -31,7 +33,7 @@ public sealed class CeSettingsFixBoundaryTests
         Assert.AreEqual(1, Regex.Count(code, @"NativeMethods\.NetUserModalsSet\(IntPtr\.Zero, 3, buffer, out _\)"), "only the lockout level, on the local machine");
 
         string[] writes = [.. Regex.Matches(code, @"\.SetValue\((?<name>\w+),").Select(match => match.Groups["name"].Value).Order(StringComparer.Ordinal)];
-        CollectionAssert.AreEqual(new[] { "AutoRunValue", "ConsentPromptValue", "EnableLuaValue" }, writes);
+        CollectionAssert.AreEqual(WrittenValues, writes);
         Assert.AreEqual(1, Regex.Count(code, @"\.CreateSubKey\(ExplorerPolicies, writable: true\)"));
         Assert.AreEqual(1, Regex.Count(code, @"\.CreateSubKey\("));
         Assert.AreEqual(1, Regex.Count(code, @"\.OpenSubKey\(SystemPolicies, writable: true\)"));
@@ -64,7 +66,7 @@ public sealed class CeSettingsFixBoundaryTests
             .Where(path => CodeOnly(File.ReadAllText(path)).Contains("new WindowsCeSettingsMachine(", StringComparison.Ordinal))
             .Select(Path.GetFileName)
             .Order(StringComparer.Ordinal)!];
-        CollectionAssert.AreEqual(new[] { "CeSettingsFixHelperBootstrap.cs" }, constructing);
+        CollectionAssert.AreEqual(MachineBuilders, constructing);
         string bootstrap = CodeOnly(File.ReadAllText(Path.Combine(ExecutionDirectory(), "CeSettingsFixHelperBootstrap.cs")));
         StringAssert.Contains(bootstrap, "!CeSettingsFixProtocol.TryParseSession(arguments, out int desktopProcessId, out string pipeName, out string nonce) || !IsElevated()");
     }

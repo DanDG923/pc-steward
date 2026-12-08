@@ -1,3 +1,8 @@
+**V3 step 4: dated Cyber Essentials evidence report (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-06`. Owner plan step 4.
+- **What:** "Export evidence report" on the Cyber Essentials page saves one self-contained web page the owner can print to PDF or give an assessor: device, Windows build, date and time, every check with its result and what Cyber Essentials asks, the 14-day clock, the settings fixes made in this session as the fresh check confirmed them, and a table for the owner's own confirmations.
+- **Limits:** requirement lines are paraphrased from secondary sources; results and the fix log are kept for the session only.
+- **Tests:** `CeEvidenceReportTests` 3 passed on Linux; the save dialog is proved in CI only.
+
 **V3 step 3: confirmed Cyber Essentials settings fixes (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-05`, ADR-037 (Proposed). Owner plan step 3, driven forward without waiting (owner preference via the coordinator).
 - **What:** a Fix button on four findings (AutoPlay, Guest account, account lockout, UAC) and "Fix N settings" when there are several. A dialog lists each change and how to undo it; after one Windows prompt the elevated helper applies them, and PC Steward checks again and shows what the fresh check confirms. Everything else stays guided.
 - **How:** a new `--kind pcsteward-ce-settings-fix` session in the signed helper, with the protocol-2 peer checks and the self-update launch's held binding set. The helper reads before it writes and never weakens a stricter setting. Two fixed HKLM values and four netapi32 calls are its whole reach.

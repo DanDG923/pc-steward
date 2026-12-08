@@ -5,6 +5,9 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PCSteward.Application;
 using PCSteward.Domain;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 
 namespace PCSteward.Desktop;
 
@@ -26,6 +29,11 @@ public sealed partial class MainWindow
     private IReadOnlyList<CeCheckResult>? ceResults;
     private CeFixResultPresentation? ceFixResult;
     private bool ceFixing;
+
+    // V3 step 4 (FR-CE-06): what the evidence report needs beyond the results: the Windows facts read with them, and the settings
+    // fixes made in this session as the fresh check confirmed them. Kept in memory only, like the results.
+    private CeWindowsFacts? ceWindows;
+    private readonly List<CeFixLogEntry> ceFixLog = [];
 
     /// <summary>
     /// FR-CE-01–03 (ADR-036): the Cyber Essentials readiness check. It reads this PC's settings (no administrator permission, no
@@ -94,6 +102,11 @@ public sealed partial class MainWindow
                     AddCyberEssentialsPatchClock(panel, waiting, clockAt);
             }
 
+            Button export = StewardVisuals.ActionButton(CeEvidenceReportBuilder.ExportLabel, CeEvidenceReportBuilder.ExportHelp);
+            export.IsEnabled = !ceFixing && !ceChecking && ceResults is not null && ceCheckedAt is not null;
+            export.Click += async (_, _) => await ExportCyberEssentialsEvidenceAsync(export);
+            panel.Children.Add(export);
+
             if (ceCheckedAt is { } at)
                 panel.Children.Add(StewardVisuals.FootNote("", CeReadinessPresenter.CheckedAtText(at, CultureInfo.CurrentCulture, TimeZoneInfo.Local) + " " + CeReadinessPresenter.RequirementsVersion));
         }
@@ -139,6 +152,7 @@ public sealed partial class MainWindow
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ceOutstandingUpdates = await CyberEssentialsOutstandingUpdatesAsync();
             facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = CyberEssentialsInstalledApps() };
+            ceWindows = facts.Windows;
             ceResults = CeReadinessRules.Evaluate(facts, now);
             ceReadiness = CeReadinessPresenter.Build(ceResults);
             ceCheckedAt = now;
@@ -212,8 +226,68 @@ public sealed partial class MainWindow
         }
 
         ceFixResult = CeFixPresenter.Result(run, after);
+        DateTimeOffset fixedAt = DateTimeOffset.UtcNow;
+        ceFixLog.AddRange(ceFixResult.Lines.Select(line => new CeFixLogEntry(fixedAt, line.Fix, line.Verdict)));
         AnnounceCompletion(OperationAnnouncements.Completed(ceFixResult.Title), "ce-settings-fixed");
         if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
+    }
+
+    /// <summary>
+    /// FR-CE-06: saves the dated evidence report for the check on screen. A preview says what the report contains and that nothing
+    /// is sent anywhere; the owner chooses where to save it.
+    /// </summary>
+    private async Task ExportCyberEssentialsEvidenceAsync(Button invoker)
+    {
+        if (ceResults is not { } results || ceCheckedAt is not { } checkedAt) return;
+        StackPanel body = new() { Spacing = StewardSpacing.Small };
+        body.Children.Add(PageCopy(CeEvidenceReportBuilder.PreviewBody));
+        body.Children.Add(StewardVisuals.InformationBanner("Before you share it", CeEvidenceReportBuilder.PreviewWarning, "attention"));
+        ContentDialog preview = new()
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = CeEvidenceReportBuilder.PreviewTitle,
+            Content = new ScrollViewer { Content = body },
+            PrimaryButtonText = "Choose where to save…",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await preview.ShowAsync() != ContentDialogResult.Primary)
+        {
+            invoker.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        CeEvidenceReport report = CeEvidenceReportBuilder.Build(
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog]),
+            CultureInfo.CurrentCulture, TimeZoneInfo.Local);
+        FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
+        picker.FileTypeChoices.Add("Web page", [".html"]);
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        StorageFile? file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            invoker.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        bool saved;
+        try
+        {
+            await FileIO.WriteTextAsync(file, report.Html);
+            saved = true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            saved = false;
+        }
+        AnnounceCompletion(OperationAnnouncements.Completed(saved ? "Evidence report saved" : "Evidence report not saved"), "ce-evidence-exported");
+        await new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = saved ? "Evidence report saved" : "Evidence report not saved",
+            Content = saved ? $"Saved as {file.Name}. Open it in a browser to read or print it." : "PC Steward couldn't write the file. Try another folder.",
+            CloseButtonText = "Close"
+        }.ShowAsync();
     }
 
     /// <summary>

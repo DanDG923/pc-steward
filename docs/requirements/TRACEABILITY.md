@@ -1,3 +1,11 @@
+# V3 step 4: dated Cyber Essentials evidence report (2026-12-08)
+
+`FR-CE-06`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CeEvidenceReportTests` (file name and local date; self-contained, with no script, link or external resource and a blocking content security policy; every check with its requirement line; the 14-day clock; fixes shown as the fresh check confirmed them; every value HTML-encoded).
+- `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing` now also checks that the page says a fix changes only the settings the owner confirms.
+- Not yet run on a real PC.
+
 # V3 step 3: confirmed Cyber Essentials settings fixes (2026-12-08)
 
 `FR-CE-05`, `TM-03/04/13`, ADR-037 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

@@ -155,7 +155,8 @@ public sealed class CyberEssentialsPresentationTests
     [TestCategory("FR-CE-03")]
     public void ThePageIsASelfCheckThatChangesNothing()
     {
-        StringAssert.Contains(CeReadinessPresenter.PageDescription, "nothing is changed");
+        StringAssert.Contains(CeReadinessPresenter.PageDescription, "Checking only reads settings: nothing is changed");
+        StringAssert.Contains(CeReadinessPresenter.PageDescription, "changes only the settings you confirm", "FR-CE-05: fixes need the owner's confirmation");
         StringAssert.Contains(CeReadinessPresenter.Disclaimer, "Only an assessment by a certification body can certify you");
         StringAssert.Contains(CeReadinessPresenter.RequirementsVersion, "v3.3");
         Assert.AreEqual("Cyber Essentials", ShellNavigation.TitleOf(ShellPage.CyberEssentials));

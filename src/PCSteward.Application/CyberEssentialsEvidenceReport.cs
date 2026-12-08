@@ -1,0 +1,207 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using PCSteward.Domain;
+
+namespace PCSteward.Application;
+
+/// <summary>One settings fix made in this session, with when it was confirmed and what the fresh check said.</summary>
+public sealed record CeFixLogEntry(DateTimeOffset AtUtc, CeFixId Fix, CeFixVerdict Verdict);
+
+/// <summary>Everything a report is built from. All values are as PC Steward read them; nothing is looked up again.</summary>
+public sealed record CeEvidenceInput(
+    string DeviceName,
+    string AppVersion,
+    CeWindowsFacts? Windows,
+    DateTimeOffset CheckedAtUtc,
+    IReadOnlyList<CeCheckResult> Results,
+    IReadOnlyList<CeOutstandingUpdate>? OutstandingUpdates,
+    IReadOnlyList<CeFixLogEntry> Fixes);
+
+/// <summary>The finished report: a suggested file name and one self-contained HTML document.</summary>
+public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
+
+/// <summary>
+/// FR-CE-06: the dated evidence report. One self-contained HTML page (no script, no external file, no network) that the owner can
+/// keep, print to PDF or give an assessor: when and on which PC the check ran, every check under its control with its result,
+/// finding and the requirement it answers, the 14-day update clock, settings fixes made in this session as the fresh check
+/// confirmed them, and a space for the owner to confirm what PC Steward can't decide. Every value is HTML-encoded.
+/// </summary>
+public static class CeEvidenceReportBuilder
+{
+    public const string ExportLabel = "Export evidence report";
+    public const string ExportHelp = "Save a dated report of this check as a web page you can print to PDF or give an assessor.";
+    public const string PreviewTitle = "Export evidence report";
+
+    public const string PreviewWarning =
+        "The report includes this PC's name, its local account names and the names of apps waiting for updates or out of support. Share it only with people who need it, such as your assessor.";
+
+    public const string PreviewBody =
+        "PC Steward saves the results of the check shown on this page as a web page. You can open it in any browser and print it to PDF. Nothing is sent anywhere.";
+
+    /// <summary>What Cyber Essentials asks, in plain words, for each check (paraphrased from v3.3; not the official wording).</summary>
+    public static string Requirement(CeCheckId id) => id switch
+    {
+        CeCheckId.FirewallOn => "Every device has a firewall turned on.",
+        CeCheckId.FirewallBlocksInbound => "The firewall blocks inbound connections unless they are needed and approved.",
+        CeCheckId.AutoPlayOff => "Software doesn't run by itself from removable media (auto-run is disabled).",
+        CeCheckId.BuiltInAccountsOff => "Guest and unnecessary accounts are removed or disabled.",
+        CeCheckId.LocalAccountsNeeded => "Every user account is still needed.",
+        CeCheckId.UnlockLockout => "Device unlocking is protected against guessing: locked after no more than 10 attempts, or throttled.",
+        CeCheckId.WindowsSupported => "The operating system is licensed and still gets security updates.",
+        CeCheckId.WindowsAutomaticUpdates => "Updates are installed automatically where possible.",
+        CeCheckId.AppUpdatesInstalled => "High and critical updates (and any without a stated severity) are installed within 14 days of release.",
+        CeCheckId.UnsupportedSoftwareRemoved => "Software that no longer gets security updates is removed.",
+        CeCheckId.DailyAccountNotAdministrator => "Administrator accounts are used only for administration, not for email and web browsing.",
+        CeCheckId.UacOn => "Administrative actions need explicit approval.",
+        CeCheckId.OnlineServicesMfa => "Multi-factor authentication is on for every cloud service that offers it.",
+        CeCheckId.MalwareProtectionOn => "Anti-malware is on and kept up to date, or only approved apps can run.",
+        CeCheckId.WebProtectionOn => "Connections to known malicious websites are blocked.",
+        _ => throw new ArgumentOutOfRangeException(nameof(id))
+    };
+
+    public static CeEvidenceReport Build(CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(culture);
+        ArgumentNullException.ThrowIfNull(zone);
+        CeReadinessPresentation readiness = CeReadinessPresenter.Build(input.Results);
+        string checkedAt = Local(input.CheckedAtUtc, culture, zone);
+        StringBuilder html = new();
+        html.Append("<!DOCTYPE html>\n<html lang=\"en-GB\">\n<head>\n<meta charset=\"utf-8\">\n");
+        html.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n");
+        html.Append("<title>").Append(E($"Cyber Essentials self-check: {input.DeviceName}, {checkedAt}")).Append("</title>\n<style>\n").Append(Style).Append("</style>\n</head>\n<body>\n");
+
+        html.Append("<h1>Cyber Essentials self-check</h1>\n");
+        html.Append("<p class=\"lead\">").Append(E(CeReadinessPresenter.Disclaimer)).Append("</p>\n");
+        html.Append("<table class=\"facts\">\n");
+        Fact(html, "Device", input.DeviceName);
+        Fact(html, "Windows", WindowsText(input.Windows));
+        Fact(html, "Checked", checkedAt);
+        Fact(html, "Checked by", "PC Steward " + input.AppVersion);
+        Fact(html, "Requirements", CeReadinessPresenter.RequirementsVersion);
+        Fact(html, "Result", readiness.Headline + " (" + readiness.Summary + ")");
+        html.Append("</table>\n");
+
+        foreach (CeControlSection section in readiness.Sections)
+        {
+            html.Append("<h2>").Append(E(section.Title)).Append("</h2>\n<p>").Append(E(section.Description)).Append("</p>\n");
+            html.Append("<table class=\"checks\">\n<thead><tr><th>Check</th><th>Result</th><th>What PC Steward found</th><th>What Cyber Essentials asks</th></tr></thead>\n<tbody>\n");
+            foreach (CeCheckRow row in section.Checks)
+            {
+                html.Append("<tr class=\"").Append(OutcomeClass(row.Outcome)).Append("\"><td>").Append(E(row.Title)).Append("</td><td>")
+                    .Append(E(row.OutcomeLabel)).Append("</td><td>").Append(E(row.Finding));
+                if (row.HowToFix is { } fix) html.Append("<br><span class=\"fix\">").Append(E(fix)).Append("</span>");
+                html.Append("</td><td>").Append(E(Requirement(row.Id))).Append("</td></tr>\n");
+            }
+            html.Append("</tbody>\n</table>\n");
+            if (section.Control == CeControl.SecurityUpdateManagement) AppendPatchClock(html, input, culture, zone);
+        }
+
+        AppendFixes(html, input, culture, zone);
+        AppendConfirmations(html, input.Results);
+
+        html.Append("<p class=\"foot\">").Append(E($"Report made by PC Steward {input.AppVersion} on {checkedAt}. It records what PC Steward read on this PC at that time; settings can change afterwards.")).Append("</p>\n");
+        html.Append("</body>\n</html>\n");
+        string stamp = input.CheckedAtUtc.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
+        return new($"cyber-essentials-self-check-{stamp}.html", html.ToString());
+    }
+
+    private static void AppendPatchClock(StringBuilder html, CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)
+    {
+        html.Append("<h3>").Append(E(CeReadinessPresenter.PatchClockTitle)).Append("</h3>\n");
+        if (input.OutstandingUpdates is null)
+        {
+            html.Append("<p>App updates weren't checked, so the 14-day clock isn't shown.</p>\n");
+            return;
+        }
+        if (input.OutstandingUpdates.Count == 0)
+        {
+            html.Append("<p>No app updates were waiting.</p>\n");
+            return;
+        }
+        html.Append("<p>").Append(E(CeReadinessPresenter.PatchClockDescription)).Append("</p>\n");
+        html.Append("<table class=\"checks\">\n<thead><tr><th>App</th><th>Versions</th><th>First seen</th><th>Due</th></tr></thead>\n<tbody>\n");
+        foreach (CePatchClockRow row in CeReadinessPresenter.PatchClock(input.OutstandingUpdates, input.CheckedAtUtc, culture, zone))
+            html.Append("<tr class=\"").Append(row.State == CePatchState.Overdue ? "fail" : "review").Append("\"><td>").Append(E(row.Name)).Append("</td><td>")
+                .Append(E(row.Versions)).Append("</td><td>").Append(E(row.FirstSeen)).Append("</td><td>").Append(E(row.Due)).Append("</td></tr>\n");
+        html.Append("</tbody>\n</table>\n");
+    }
+
+    private static void AppendFixes(StringBuilder html, CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)
+    {
+        html.Append("<h2>Settings changed with PC Steward</h2>\n");
+        if (input.Fixes.Count == 0)
+        {
+            html.Append("<p>No settings were changed with PC Steward before this report was made.</p>\n");
+            return;
+        }
+        html.Append("<p>Each change was confirmed by the owner, applied with administrator permission, and then checked again.</p>\n");
+        html.Append("<table class=\"checks\">\n<thead><tr><th>When</th><th>Change</th><th>Checked again</th></tr></thead>\n<tbody>\n");
+        foreach (CeFixLogEntry entry in input.Fixes.OrderBy(entry => entry.AtUtc))
+        {
+            bool done = entry.Verdict is CeFixVerdict.Fixed or CeFixVerdict.FixedAfterRestart;
+            html.Append("<tr class=\"").Append(done ? "pass" : "fail").Append("\"><td>").Append(E(Local(entry.AtUtc, culture, zone))).Append("</td><td>")
+                .Append(E(CeFixPresenter.Name(entry.Fix))).Append("</td><td>").Append(E(VerdictText(entry.Verdict))).Append("</td></tr>\n");
+        }
+        html.Append("</tbody>\n</table>\n");
+    }
+
+    private static void AppendConfirmations(StringBuilder html, IReadOnlyList<CeCheckResult> results)
+    {
+        CeCheckResult[] review = [.. results.Where(result => result.Outcome == CeCheckOutcome.Review).OrderBy(result => result.Id)];
+        if (review.Length == 0) return;
+        html.Append("<h2>For you to confirm</h2>\n<p>PC Steward can't decide these from this PC. Record your answer and how you checked.</p>\n");
+        html.Append("<table class=\"checks confirm\">\n<thead><tr><th>Check</th><th>What Cyber Essentials asks</th><th>Your answer and evidence</th></tr></thead>\n<tbody>\n");
+        foreach (CeCheckResult result in review)
+            html.Append("<tr><td>").Append(E(CeReadinessPresenter.CheckTitle(result.Id))).Append("</td><td>").Append(E(Requirement(result.Id))).Append("</td><td class=\"blank\"></td></tr>\n");
+        html.Append("</tbody>\n</table>\n");
+    }
+
+    public static string VerdictText(CeFixVerdict verdict) => verdict switch
+    {
+        CeFixVerdict.Fixed => "Confirmed",
+        CeFixVerdict.FixedAfterRestart => "Confirmed; takes effect after a restart",
+        CeFixVerdict.StillFailing => "Still failing",
+        CeFixVerdict.NotChanged => "Not changed",
+        _ => "Not confirmed"
+    };
+
+    private static string WindowsText(CeWindowsFacts? windows)
+    {
+        if (windows is null) return "Couldn't be read";
+        string version = CeWindowsLifecycle.VersionName(windows.Build) ?? windows.DisplayVersion ?? "unknown version";
+        string edition = string.IsNullOrWhiteSpace(windows.EditionId) ? "" : windows.EditionId + ", ";
+        string product = windows.Build >= 22000 ? "Windows 11" : "Windows";
+        return $"{product} {version} ({edition}build {windows.Build.ToString(CultureInfo.InvariantCulture)})";
+    }
+
+    private static string OutcomeClass(CeCheckOutcome outcome) => outcome switch
+    {
+        CeCheckOutcome.Pass => "pass",
+        CeCheckOutcome.Fail => "fail",
+        CeCheckOutcome.Review => "review",
+        _ => "unknown"
+    };
+
+    private static void Fact(StringBuilder html, string name, string value) =>
+        html.Append("<tr><th>").Append(E(name)).Append("</th><td>").Append(E(value)).Append("</td></tr>\n");
+
+    private static string Local(DateTimeOffset utc, CultureInfo culture, TimeZoneInfo zone)
+    {
+        DateTimeOffset local = TimeZoneInfo.ConvertTime(utc, zone);
+        return local.ToString("d MMMM yyyy, HH:mm", culture) + " (" + (zone.IsDaylightSavingTime(local) ? zone.DaylightName : zone.StandardName) + ")";
+    }
+
+    private static string E(string value) => WebUtility.HtmlEncode(value);
+
+    private const string Style =
+        "body{font-family:'Segoe UI',system-ui,sans-serif;color:#1b1b1b;max-width:62rem;margin:2rem auto;padding:0 1rem;line-height:1.45}" +
+        "h1{font-size:1.6rem;margin-bottom:.25rem}h2{font-size:1.2rem;margin-top:2rem;border-bottom:1px solid #ccc;padding-bottom:.2rem}h3{font-size:1rem;margin-top:1.2rem}" +
+        ".lead{color:#444}table{border-collapse:collapse;width:100%;margin:.5rem 0}th,td{text-align:left;vertical-align:top;padding:.35rem .5rem;border:1px solid #d0d0d0}" +
+        ".facts th{width:9rem;background:#f4f4f4}.checks thead th{background:#f4f4f4}.fix{color:#444;font-size:.9em}" +
+        "tr.pass td:nth-child(2){color:#0e6b0e;font-weight:600}tr.fail td:nth-child(2){color:#a4262c;font-weight:600}" +
+        "tr.review td:nth-child(2){color:#005a9e;font-weight:600}tr.unknown td:nth-child(2){color:#8a5a00;font-weight:600}" +
+        ".confirm .blank{height:3rem}.foot{color:#555;font-size:.85em;margin-top:2rem}" +
+        "@media print{body{margin:0;max-width:none}h2{break-after:avoid}tr{break-inside:avoid}}\n";
+}

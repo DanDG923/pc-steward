@@ -41,7 +41,7 @@ public sealed record CeReadinessPresentation(string Headline, string Summary, st
 public static class CeReadinessPresenter
 {
     public const string Title = "Cyber Essentials";
-    public const string PageDescription = "Checks this PC against the five Cyber Essentials controls. Checking only reads settings: nothing is changed and nothing leaves this PC.";
+    public const string PageDescription = "Checks this PC against the five Cyber Essentials controls. Checking only reads settings: nothing is changed and nothing leaves this PC. A Fix button changes only the settings you confirm.";
     public const string CheckLabel = "Check this PC";
     public const string CheckAgainLabel = "Check again";
     public const string CheckHelp = "(reads settings; changes nothing)";
