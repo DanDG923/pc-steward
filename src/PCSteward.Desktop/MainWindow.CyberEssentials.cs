@@ -355,7 +355,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>FR-CE-08: what the imported scan found that PC Steward doesn't show, and the reverse.</summary>
-    private void AddCyberEssentialsScanComparison(StackPanel panel, CeScanReconciliation scan)
+    private static void AddCyberEssentialsScanComparison(StackPanel panel, CeScanReconciliation scan)
     {
         panel.Children.Add(StewardVisuals.SectionHeading("Compared with a vulnerability scan"));
         panel.Children.Add(PageCopy(scan.Headline));
