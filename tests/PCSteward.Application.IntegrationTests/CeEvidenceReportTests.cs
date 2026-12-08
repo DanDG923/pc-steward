@@ -44,6 +44,11 @@ public sealed class CeEvidenceReportTests
         StringAssert.Contains(html, "App updates weren't checked");
         StringAssert.Contains(html, "No settings were changed with PC Steward");
         StringAssert.Contains(html, "For you to confirm");
+        StringAssert.Contains(html, "What this check doesn't cover");
+        foreach (string item in CeEvidenceReportBuilder.NotCovered)
+            StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(item));
+        StringAssert.Contains(html, "Apps installed only for other user accounts");
+        StringAssert.Contains(html, "checked on 8 December 2026");
     }
 
     [TestMethod]

@@ -1,6 +1,6 @@
 **V3 step 4: dated Cyber Essentials evidence report (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-06`. Owner plan step 4.
 - **What:** "Export evidence report" on the Cyber Essentials page saves one self-contained web page the owner can print to PDF or give an assessor: device, Windows build, date and time, every check with its result and what Cyber Essentials asks, the 14-day clock, the settings fixes made in this session as the fresh check confirmed them, and a table for the owner's own confirmations.
-- **Limits:** requirement lines are paraphrased from secondary sources; results and the fix log are kept for the session only.
+- **Limits:** requirement lines are paraphrased from secondary sources; results and the fix log are kept for the session only. The report ends with a "What this check doesn't cover" section so an assessor sees the gaps (other users' apps, portable apps, drivers and firmware, update history, severity, other devices).
 - **Tests:** `CeEvidenceReportTests` 3 passed on Linux; the save dialog is proved in CI only.
 
 **V3 step 3: confirmed Cyber Essentials settings fixes (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-05`, ADR-037 (Proposed). Owner plan step 3, driven forward without waiting (owner preference via the coordinator).

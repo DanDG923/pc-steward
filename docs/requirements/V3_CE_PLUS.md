@@ -45,6 +45,7 @@ Help a UK organisation prepare a Windows 11 PC for Cyber Essentials and Cyber Es
   - It records the device name, Windows version and build, when the check ran (local time and zone), the PC Steward version and the requirements version, then every check under its control with its result, finding, how to fix it, and what Cyber Essentials asks (paraphrased, not the official wording).
   - It includes the 14-day update clock, every settings fix made in this session with when it was made and what the fresh check said, and a "For you to confirm" table with space for the owner's answer and evidence for each Review item.
   - Every value is HTML-encoded. Results and the fix log are kept in memory only, so a report covers the current session.
+  - It ends with "What this check doesn't cover": apps installed only for other user accounts, portable and bundled apps, apps with no update source, drivers and firmware, the Windows update history, vulnerability severity (the clock counts from first seen, which can be later than release), software missing from the end-of-support list, and other devices, network equipment and online services.
 
 ## Checks in step 1
 

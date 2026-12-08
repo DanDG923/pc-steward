@@ -60,6 +60,21 @@ public static class CeEvidenceReportBuilder
         _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
 
+    /// <summary>
+    /// What a report can't vouch for, stated in every report so nobody reads it as covering more than PC Steward looked at.
+    /// </summary>
+    public static IReadOnlyList<string> NotCovered { get; } =
+    [
+        "Apps installed only for other user accounts on this PC. PC Steward reads apps installed for everyone and for the account that ran the check.",
+        "Portable apps that aren't installed (PC Steward doesn't scan folders for programs), and runtimes bundled inside another app's folder.",
+        "Apps that neither WinGet nor Chocolatey knows (shown as \"No update source\"). Their updates aren't tracked by the 14-day clock.",
+        "Drivers and firmware (including BIOS or UEFI).",
+        "Whether each Windows update is installed. PC Steward checks that automatic updates are on and not paused, not the update history.",
+        "Vulnerability severity. No severity feed is used: every app update is held to 14 days, counted from when PC Steward first saw it, which can be later than its release.",
+        $"Software out of support but missing from PC Steward's list ({CeEndOfLifeCatalog.Entries.Count} entries, checked on {CeEndOfLifeCatalog.CheckedOn.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}).",
+        "Other devices, network equipment, boundary firewalls and online services, which Cyber Essentials also covers.",
+    ];
+
     public static CeEvidenceReport Build(CeEvidenceInput input, CultureInfo culture, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -100,6 +115,10 @@ public static class CeEvidenceReportBuilder
 
         AppendFixes(html, input, culture, zone);
         AppendConfirmations(html, input.Results);
+
+        html.Append("<h2>What this check doesn't cover</h2>\n<p>This report covers only what PC Steward read on this PC. It doesn't cover:</p>\n<ul>\n");
+        foreach (string item in NotCovered) html.Append("<li>").Append(E(item)).Append("</li>\n");
+        html.Append("</ul>\n");
 
         html.Append("<p class=\"foot\">").Append(E($"Report made by PC Steward {input.AppVersion} on {checkedAt}. It records what PC Steward read on this PC at that time; settings can change afterwards.")).Append("</p>\n");
         html.Append("</body>\n</html>\n");
