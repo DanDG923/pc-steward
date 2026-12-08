@@ -32,6 +32,8 @@ public enum CeCheckId
     BuiltInAccountsOff,
     LocalAccountsNeeded,
     UnlockLockout,
+    /// <summary>FR-CE-09: a PIN or password that unlocks the device must be at least 6 characters.</summary>
+    UnlockCredentialLength,
     WindowsSupported,
     WindowsAutomaticUpdates,
     /// <summary>FR-CE-07: Windows' own updates are installed (from Windows Update's last search).</summary>
@@ -80,6 +82,10 @@ public enum CeReason
     AppUpdatesAgeUnknown,
     /// <summary>No updates waiting, but some apps have no update source (subjects: the apps). Confirm, never a pass.</summary>
     AppsWithoutUpdateSource,
+    /// <summary>FR-CE-09: Windows enforces at least 6 for both the Windows Hello PIN and local passwords (subjects: PIN minimum, password minimum).</summary>
+    UnlockLengthEnforced,
+    /// <summary>FR-CE-09: Windows allows a shorter PIN or password (subjects: PIN minimum, password minimum, "policy" or "default" for the PIN).</summary>
+    UnlockLengthNotEnforced,
     /// <summary>FR-CE-07: Windows updates published more than 14 days ago are waiting (subjects: their titles).</summary>
     WindowsUpdatesOverdue,
     /// <summary>FR-CE-07: updates are paused (subjects: the end date) or turned off by policy (no subjects), so nothing new is offered.</summary>
@@ -118,7 +124,7 @@ public sealed record CeCheckResult(CeCheckId Id, CeControl Control, CeCheckOutco
     public static CeControl ControlOf(CeCheckId id) => id switch
     {
         CeCheckId.FirewallOn or CeCheckId.FirewallBlocksInbound => CeControl.Firewalls,
-        CeCheckId.AutoPlayOff or CeCheckId.BuiltInAccountsOff or CeCheckId.LocalAccountsNeeded or CeCheckId.UnlockLockout => CeControl.SecureConfiguration,
+        CeCheckId.AutoPlayOff or CeCheckId.BuiltInAccountsOff or CeCheckId.LocalAccountsNeeded or CeCheckId.UnlockLockout or CeCheckId.UnlockCredentialLength => CeControl.SecureConfiguration,
         CeCheckId.WindowsSupported or CeCheckId.WindowsAutomaticUpdates or CeCheckId.WindowsUpdatesInstalled or CeCheckId.AppUpdatesInstalled or CeCheckId.UnsupportedSoftwareRemoved => CeControl.SecurityUpdateManagement,
         CeCheckId.DailyAccountNotAdministrator or CeCheckId.UacOn or CeCheckId.OnlineServicesMfa => CeControl.UserAccessControl,
         CeCheckId.MalwareProtectionOn or CeCheckId.WebProtectionOn => CeControl.MalwareProtection,
@@ -145,6 +151,16 @@ public sealed record CeLocalAccount(string Name, long RelativeId, bool Enabled, 
 public sealed record CeWindowsFacts(int Build, string? EditionId, string? DisplayVersion);
 
 /// <summary>Windows Update settings that can stop or delay security updates.</summary>
+/// <summary>
+/// FR-CE-09: the shortest Windows Hello PIN allowed by policy (null: no policy, so Windows' default of 4 applies) and the local
+/// password policy's minimum length (0: none).
+/// </summary>
+public sealed record CeUnlockFacts(int? HelloPinMinimum, int? LocalPasswordMinimum)
+{
+    public const int WindowsDefaultPinMinimum = 4;
+    public const int RequiredMinimum = 6;
+}
+
 public sealed record CeWindowsUpdateFacts(bool AutomaticUpdatesDisabledByPolicy, DateTimeOffset? PausedUntilUtc);
 
 /// <summary>One anti-malware product Windows Security Center knows about.</summary>
@@ -172,6 +188,8 @@ public sealed record CeDeviceFacts
     public int? LockoutThreshold { get; init; }
     public CeWindowsFacts? Windows { get; init; }
     public CeWindowsUpdateFacts? WindowsUpdate { get; init; }
+    /// <summary>FR-CE-09: the shortest PIN and local password Windows allows; null when they couldn't be read.</summary>
+    public CeUnlockFacts? Unlock { get; init; }
     /// <summary>FR-CE-07: Windows Update's own view of the patch level; null when it couldn't be read.</summary>
     public CeWindowsPatchFacts? WindowsPatches { get; init; }
     /// <summary>FR-CE-04: app updates still waiting, with when each was first seen; null when update checks are off or haven't run.</summary>
@@ -256,6 +274,7 @@ public static class CeReadinessRules
             BuiltInAccountsOff(facts.LocalAccounts),
             LocalAccountsNeeded(facts.LocalAccounts),
             UnlockLockout(facts.LockoutThreshold),
+            UnlockCredentialLength(facts.Unlock),
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
             WindowsUpdatesInstalled(facts.WindowsPatches, facts.WindowsUpdate, nowUtc),
@@ -347,6 +366,22 @@ public static class CeReadinessRules
             <= MaximumLockoutThreshold => Result(id, CeCheckOutcome.Pass, CeReason.LockoutWithinTen, [Number(threshold.Value)]),
             _ => Result(id, CeCheckOutcome.Fail, CeReason.LockoutAboveTen, [Number(threshold.Value)])
         };
+    }
+
+    /// <summary>
+    /// FR-CE-09 (second review item 6): Cyber Essentials needs a PIN or password that only unlocks a device to be at least 6
+    /// characters. PC Steward can read the minimums Windows enforces, not the PIN or password in use, so it passes only when both
+    /// minimums are at least 6; otherwise it is Review (Confirm). Not read is Unknown, never a pass.
+    /// </summary>
+    internal static CeCheckResult UnlockCredentialLength(CeUnlockFacts? unlock)
+    {
+        const CeCheckId id = CeCheckId.UnlockCredentialLength;
+        if (unlock is null) return Unknown(id);
+        int pin = unlock.HelloPinMinimum ?? CeUnlockFacts.WindowsDefaultPinMinimum;
+        int password = Math.Max(unlock.LocalPasswordMinimum ?? 0, 0);
+        return pin >= CeUnlockFacts.RequiredMinimum && password >= CeUnlockFacts.RequiredMinimum
+            ? Result(id, CeCheckOutcome.Pass, CeReason.UnlockLengthEnforced, [Number(pin), Number(password)])
+            : Result(id, CeCheckOutcome.Review, CeReason.UnlockLengthNotEnforced, [Number(pin), Number(password), unlock.HelloPinMinimum is null ? "default" : "policy"]);
     }
 
     internal static CeCheckResult WindowsSupported(CeWindowsFacts? windows, DateTimeOffset nowUtc)

@@ -150,6 +150,9 @@ public static class CeEndOfLifeCatalog
     /// <summary>When the list was last checked against the makers' lifecycle pages.</summary>
     public static readonly DateOnly CheckedOn = new(2026, 12, 8);
 
+    /// <summary>Oracle JDK, Eclipse Temurin, Azul Zulu and Microsoft's OpenJDK, followed by the feature release number.</summary>
+    private const string Jdk = @"^(Java\(TM\) SE Development Kit|Java SE Development Kit|Eclipse Temurin (JDK|JRE)( with Hotspot)?|Zulu|Azul Zulu|Microsoft Build of OpenJDK|OpenJDK)\b[^0-9]*\b(?=[0-9])(?:jdk-?)?";
+
     private const string DotNet = @"^Microsoft (\.NET(?! Framework)|Windows Desktop|ASP\.NET Core)\b.*?\b";
 
     public static IReadOnlyList<CeEndOfLifeEntry> Entries { get; } =
@@ -159,12 +162,24 @@ public static class CeEndOfLifeCatalog
         new("QuickTime for Windows", @"^QuickTime\b", null, new(2016, 4, 14)),
         new("Java 6", @"^Java(\(TM\))? 6 Update\b", null, new(2018, 12, 31)),
         new("Java 7", @"^Java(\(TM\))? 7 Update\b", null, new(2022, 7, 19)),
+        // Short-term (non-LTS) Java releases get six months of updates, until the next release ships (Oracle Java SE roadmap).
+        new("Java 22 (short-term)", Jdk + "22(?![0-9])", null, new(2024, 9, 17)),
+        new("Java 23 (short-term)", Jdk + "23(?![0-9])", null, new(2025, 3, 18)),
+        new("Java 24 (short-term)", Jdk + "24(?![0-9])", null, new(2025, 9, 16)),
+        new("Java 26 (short-term)", Jdk + "26(?![0-9])", null, new(2026, 9, 15)),
         new("Python 2.7", @"^Python 2\.\d", null, new(2020, 1, 1)),
         new("Python 3.8", @"^Python 3\.8\.", null, new(2024, 10, 7)),
         new("Python 3.9", @"^Python 3\.9\.", null, new(2025, 10, 31)),
+        new("Python 3.10", @"^Python 3\.10\.", null, new(2026, 10, 1)),
         new("Node.js 16", @"^Node\.js$", @"^16\.", new(2023, 9, 11)),
         new("Node.js 18", @"^Node\.js$", @"^18\.", new(2025, 4, 30)),
         new("Node.js 20", @"^Node\.js$", @"^20\.", new(2026, 4, 30)),
+        // Odd-numbered Node.js lines never become LTS; each ends on 1 June after it ships.
+        new("Node.js 17", @"^Node\.js$", @"^17\.", new(2022, 6, 1)),
+        new("Node.js 19", @"^Node\.js$", @"^19\.", new(2023, 6, 1)),
+        new("Node.js 21", @"^Node\.js$", @"^21\.", new(2024, 6, 1)),
+        new("Node.js 23", @"^Node\.js$", @"^23\.", new(2025, 6, 1)),
+        new("Node.js 25", @"^Node\.js$", @"^25\.", new(2026, 6, 1)),
         new("Microsoft Office 2010", @"^Microsoft Office\b.*\b2010\b", null, new(2020, 10, 13)),
         new("Microsoft Office 2013", @"^Microsoft Office\b.*\b2013\b", null, new(2023, 4, 11)),
         new("Microsoft Office 2016", @"^Microsoft Office\b.*\b2016\b", null, new(2025, 10, 14)),

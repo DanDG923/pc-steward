@@ -1,3 +1,7 @@
+**V3: unlock length check and end-of-support additions (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-09`, `FR-CE-04`. Second review items 5 and 6.
+- **What:** a 17th check passes only when Windows enforces a Windows Hello PIN and local password of at least 6 characters; otherwise it asks the owner to confirm. The end-of-support list adds Python 3.10, odd-numbered Node.js lines and short-term Java releases.
+- **Limits:** PC Steward can't see the PIN or password actually in use, only the minimums Windows enforces.
+
 **V3: optional scanner report import (2026-12-08; branch `v3/ce-plus`; code, tests and docs; no host action, no release).** Requirements: `FR-CE-08`. Second review item 3.
 - **What:** the owner can import a Nessus or Greenbone XML export. PC Steward reads it safely on the PC and lists high or critical findings it shows no waiting update for, and waiting updates the scanner missed. While a report is imported, its scanner, name and date replace the "not checked against a vulnerability scan" notice. Findings never change a check.
 - **Limits:** matching is by app-name words and KB numbers, so it is a guide; tested with hand-written samples of both formats, not real exports.

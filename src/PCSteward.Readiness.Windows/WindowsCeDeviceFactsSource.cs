@@ -43,6 +43,7 @@ public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
             AutoPlay = Try(ReadAutoPlay),
             LocalAccounts = Try(() => ReadLocalAccounts(currentSid)),
             LockoutThreshold = Try(LockoutPolicy.ReadThreshold),
+            Unlock = Try(ReadUnlock),
             Windows = Try(ReadWindows),
             WindowsUpdate = Try(ReadWindowsUpdate),
             UserAccess = Try(ReadUserAccess),
@@ -167,6 +168,16 @@ public sealed class WindowsCeDeviceFactsSource : ICeDeviceFactsSource
 
     /// <summary>The pause of all updates (Settings' "Pause updates") and the pause of quality updates (policy or Settings).</summary>
     private static readonly string[] PauseValues = ["PauseUpdatesExpiryTime", "PauseQualityUpdatesEndTime"];
+
+    /// <summary>
+    /// FR-CE-09: the Windows Hello PIN minimum set by policy (Group Policy's PIN Complexity) and the local password policy's
+    /// minimum length. The password minimum must be read for the check to count as read.
+    /// </summary>
+    private static CeUnlockFacts? ReadUnlock()
+    {
+        int? pin = RegistryValues.Dword(RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\PassportForWork\PINComplexity", "MinimumPINLength");
+        return LockoutPolicy.ReadMinimumPasswordLength() is { } password ? new(pin is > 0 ? pin : null, password) : null;
+    }
 
     private static CeWindowsUpdateFacts ReadWindowsUpdate()
     {
@@ -313,6 +324,20 @@ internal static class LockoutPolicy
 {
     private const int Success = 0;
     private const int ThresholdOffset = 8; // USER_MODALS_INFO_3: lockout_duration, lockout_observation_window, lockout_threshold.
+
+    /// <summary>USER_MODALS_INFO_0: usrmod0_min_passwd_len is the first field.</summary>
+    internal static int? ReadMinimumPasswordLength()
+    {
+        if (NetUserModalsGet(null, 0, out IntPtr buffer) != Success || buffer == IntPtr.Zero) return null;
+        try
+        {
+            return Marshal.ReadInt32(buffer, 0);
+        }
+        finally
+        {
+            _ = NetApiBufferFree(buffer);
+        }
+    }
 
     internal static int? ReadThreshold()
     {

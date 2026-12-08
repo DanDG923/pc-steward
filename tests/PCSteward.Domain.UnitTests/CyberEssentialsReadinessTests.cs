@@ -25,6 +25,7 @@ public sealed class CyberEssentialsReadinessTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
+        Unlock = new(6, 8),
         WindowsPatches = FreshPatches(),
         OutstandingAppUpdates = [],
         InstalledApps = [new("Microsoft Edge", "143.0.3650.66"), new("Microsoft Windows Desktop Runtime - 10.0.1 (x64)", "10.0.1")],
@@ -355,6 +356,39 @@ public sealed class CyberEssentialsReadinessTests
         Assert.AreEqual(CeReason.NoKnownUnsupportedSoftware, beforeEnd.Reason);
 
         Assert.AreEqual(CeReason.InstalledAppsNotScanned, Check(Ready with { InstalledApps = null }, CeCheckId.UnsupportedSoftwareRemoved).Reason);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    [DataRow("Python 3.10.11 (64-bit)", "3.10.11", "Python 3.10")]
+    [DataRow("Python 3.11.9 (64-bit)", "3.11.9", null)]
+    [DataRow("Node.js", "23.11.0", "Node.js 23")]
+    [DataRow("Node.js", "25.2.1", "Node.js 25")]
+    [DataRow("Node.js", "24.11.0", null)]
+    [DataRow("Java(TM) SE Development Kit 22.0.2 (64-bit)", "22.0.2.0", "Java 22 (short-term)")]
+    [DataRow("Eclipse Temurin JDK with Hotspot 24.0.1+9 (x64)", "24.0.1.9", "Java 24 (short-term)")]
+    [DataRow("Eclipse Temurin JDK with Hotspot 21.0.5+11 (x64)", "21.0.5.11", null)]
+    [DataRow("Java(TM) SE Development Kit 25.0.1 (64-bit)", "25.0.1.0", null)]
+    [DataRow("Microsoft Build of OpenJDK with Hotspot 17.0.13+11 (x64)", "17.0.13.11", null)]
+    public void TheSecondReviewsEndOfSupportEntriesMatch(string name, string version, string? product)
+    {
+        IReadOnlyList<CeUnsupportedApp> found = CeEndOfLifeCatalog.Unsupported([new(name, version)], new DateOnly(2026, 12, 8));
+        Assert.AreEqual(product, found.SingleOrDefault()?.Entry.Product, name);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-09")]
+    public void UnlockLengthPassesOnlyWhenWindowsEnforcesSixAndIsNeverAPassUnread()
+    {
+        CeCheckResult enforced = Check(Ready with { Unlock = new(6, 8) }, CeCheckId.UnlockCredentialLength);
+        Assert.AreEqual(CeCheckOutcome.Pass, enforced.Outcome);
+        AssertSubjects(enforced, "6", "8");
+        CeCheckResult byDefault = Check(Ready with { Unlock = new(null, 8) }, CeCheckId.UnlockCredentialLength);
+        Assert.AreEqual(CeCheckOutcome.Review, byDefault.Outcome, "Windows' default PIN minimum is 4");
+        AssertSubjects(byDefault, "4", "8", "default");
+        AssertSubjects(Check(Ready with { Unlock = new(6, 0) }, CeCheckId.UnlockCredentialLength), "6", "0", "policy");
+        Assert.AreEqual(CeCheckOutcome.Unknown, Check(Ready with { Unlock = null }, CeCheckId.UnlockCredentialLength).Outcome);
+        Assert.AreEqual(CeControl.SecureConfiguration, CeCheckResult.ControlOf(CeCheckId.UnlockCredentialLength));
     }
 
     [TestMethod]

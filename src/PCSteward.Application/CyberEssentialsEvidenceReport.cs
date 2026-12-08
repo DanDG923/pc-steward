@@ -49,6 +49,7 @@ public static class CeEvidenceReportBuilder
         CeCheckId.AutoPlayOff => "Software doesn't run by itself from removable media (auto-run is disabled).",
         CeCheckId.BuiltInAccountsOff => "Guest and unnecessary accounts are removed or disabled.",
         CeCheckId.LocalAccountsNeeded => "Every user account is still needed.",
+        CeCheckId.UnlockCredentialLength => "A PIN or password used only to unlock a device is at least 6 characters long.",
         CeCheckId.UnlockLockout => "Device unlocking is protected against guessing: locked after no more than 10 attempts, or throttled.",
         CeCheckId.WindowsSupported => "The operating system is licensed and still gets security updates.",
         CeCheckId.WindowsAutomaticUpdates => "Updates are installed automatically where possible.",

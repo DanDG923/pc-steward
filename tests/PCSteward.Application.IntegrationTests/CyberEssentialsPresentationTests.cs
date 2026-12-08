@@ -27,6 +27,7 @@ public sealed class CyberEssentialsPresentationTests
         LockoutThreshold = 10,
         Windows = new(26200, "Professional", "25H2"),
         WindowsUpdate = new(false, null),
+        Unlock = new(6, 8),
         WindowsPatches = new(Now.AddHours(-6), [], Now.AddDays(-20), []),
         OutstandingAppUpdates = [],
         InstalledApps = [],

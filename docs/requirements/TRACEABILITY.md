@@ -1,3 +1,10 @@
+# V3: unlock length and end-of-support additions (2026-12-08)
+
+`FR-CE-09`, `FR-CE-04`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests.UnlockLengthPassesOnlyWhenWindowsEnforcesSixAndIsNeverAPassUnread`.
+- `CyberEssentialsReadinessTests.TheSecondReviewsEndOfSupportEntriesMatch` (Python 3.10, Node.js 23 and 25, Java 22 and 24 match; Python 3.11, Node.js 24, Java 17, 21 and 25 don't).
+
 # V3: optional scanner report import (2026-12-08)
 
 `FR-CE-08`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
