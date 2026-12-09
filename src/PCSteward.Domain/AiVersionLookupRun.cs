@@ -189,7 +189,10 @@ public sealed record AiVersionHandCheck(string StableProductKey, string? Checked
 /// </summary>
 public sealed record AiVersionAccuracyReport(AiVersionShadowScore WingetShadow, AiVersionShadowScore HandChecked, int HandCheckUnclear)
 {
-    /// <summary>Scores the hand-checked sample: each finding's page version against the person's version for that app.</summary>
+    /// <summary>
+    /// Scores the hand-checked sample: each finding's page version against the person's version for that app. An Unknown finding
+    /// scores as Unknown even when it kept the version it rejected, so a rejected answer never counts as agreeing.
+    /// </summary>
     public static (AiVersionShadowScore Score, int Unclear) ScoreHandChecked(IEnumerable<AiVersionHandCheck> checks, IEnumerable<AiVersionFinding> findings)
     {
         ArgumentNullException.ThrowIfNull(checks);
@@ -205,7 +208,10 @@ public sealed record AiVersionAccuracyReport(AiVersionShadowScore WingetShadow, 
                 unclear++;
                 continue;
             }
-            outcomes.Add(AiVersionShadowScore.Score(byApp.TryGetValue(check.StableProductKey, out AiVersionFinding? finding) ? finding.PageVersion : null, check.CheckedVersion));
+            string? pageVersion = byApp.TryGetValue(check.StableProductKey, out AiVersionFinding? finding) && finding.Verdict != AiVersionVerdict.Unknown
+                ? finding.PageVersion
+                : null;
+            outcomes.Add(AiVersionShadowScore.Score(pageVersion, check.CheckedVersion));
         }
         return (AiVersionShadowScore.Of(outcomes), unclear);
     }

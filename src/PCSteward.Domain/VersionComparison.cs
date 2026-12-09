@@ -113,6 +113,10 @@ public static partial class VersionComparison
             ? VersionComparisonExplanation.PrereleaseNumericDotted
             : VersionComparisonExplanation.NumericDotted;
 
+    /// <summary>True when <paramref name="version"/> parses and carries a prerelease label (alpha, beta, preview or rc).</summary>
+    public static bool IsPrerelease(string? version) =>
+        !string.IsNullOrWhiteSpace(version) && TryParse(version, isInstalledVersion: false, out ParsedVersion parsed, out _) && parsed.IsPrerelease;
+
     private static bool TryParse(string version, bool isInstalledVersion, out ParsedVersion parsed, out VersionComparisonExplanation failure)
     {
         Match match = SafeVersionPattern().Match(version.Trim());

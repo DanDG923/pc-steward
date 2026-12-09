@@ -279,13 +279,15 @@ public static class AiVersionFindingRules
     private static AiVersionFinding Compare(Func<AiVersionVerdict, AiVersionReason, string?, string?, AiVersionFinding> result, string? installedVersion, string version, string? quote)
     {
         if (string.IsNullOrWhiteSpace(installedVersion)) return result(AiVersionVerdict.Unknown, AiVersionReason.InstalledVersionMissing, version, quote);
+        // ADR-038 rule 14: stable versions only, whatever is installed. The shared comparison allows a prerelease candidate when the
+        // installed version is itself a prerelease, so the page version is checked on its own first.
+        if (VersionComparison.IsPrerelease(version)) return result(AiVersionVerdict.Unknown, AiVersionReason.PrereleaseOnly, version, quote);
         VersionComparisonResult comparison = VersionComparison.Compare(new(installedVersion, version));
         return comparison.Outcome switch
         {
             VersionComparisonOutcome.Newer => result(AiVersionVerdict.NewerVersionFound, AiVersionReason.None, version, quote),
             VersionComparisonOutcome.Equal => result(AiVersionVerdict.MatchesVendorPage, AiVersionReason.None, version, quote),
             VersionComparisonOutcome.Older => result(AiVersionVerdict.Unknown, AiVersionReason.PageVersionOlderThanInstalled, version, quote),
-            _ when comparison.Explanation == VersionComparisonExplanation.CandidatePrereleaseDisallowed => result(AiVersionVerdict.Unknown, AiVersionReason.PrereleaseOnly, version, quote),
             _ => result(AiVersionVerdict.Unknown, AiVersionReason.VersionNotComparable, version, quote),
         };
     }

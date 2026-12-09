@@ -152,6 +152,21 @@ public sealed class AiVersionReviewFixesTests
         Assert.AreEqual(50, report.HandChecked.AgreementPercent);
     }
 
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void ARejectedVersionNeverCountsAsAgreeing()
+    {
+        // The finding kept the version it rejected (another product's), which happens to equal the hand-checked one.
+        AiVersionFinding rejected = Finding(AiVersionVerdict.Unknown, "7.0", AiVersionSourceOrigin.AppUpdateInfoUrl) with
+        {
+            StableProductKey = "a",
+            Reason = AiVersionReason.VersionNotNextToAppName,
+        };
+        (AiVersionShadowScore score, _) = AiVersionAccuracyReport.ScoreHandChecked([new("a", "7.0", Now)], [rejected]);
+        Assert.AreEqual(0, score.Agrees);
+        Assert.AreEqual(1, score.Unknown);
+    }
+
     // ---- Item 5: Claude always asks for low effort ----
 
     [TestMethod]

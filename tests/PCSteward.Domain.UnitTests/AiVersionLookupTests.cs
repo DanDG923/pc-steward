@@ -336,6 +336,18 @@ public sealed class AiVersionLookupTests
     }
 
     [TestMethod]
+    [DataRow("1.0-beta")]
+    [DataRow("2.0-rc")]
+    [DataRow("2.0")]
+    public void APrereleaseIsUnknownWhateverIsInstalled(string installed)
+    {
+        AiVersionFinding finding = Decide(RequestFor("<p>Example Editor 2.0-beta is out for testing</p>"), installed,
+            """{"result":"found","version":"2.0-beta","quote":"Example Editor 2.0-beta"}""");
+        Assert.AreEqual(AiVersionVerdict.Unknown, finding.Verdict);
+        Assert.AreEqual(AiVersionReason.PrereleaseOnly, finding.Reason);
+    }
+
+    [TestMethod]
     public void AQuoteThatIsNotOnThePageIsUnknown()
     {
         AiVersionLookupRequest request = RequestFor("<p>Example Editor 1.4.2 is the latest release</p>");
