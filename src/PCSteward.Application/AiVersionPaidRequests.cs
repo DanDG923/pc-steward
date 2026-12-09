@@ -17,7 +17,8 @@ public interface IAiVersionTransport
 
 /// <summary>
 /// FR-AIV-06 and FR-BUD-01..03 (ADR-038 rule 18, ADR-029): each AI version request, in the only order the spending ledger allows.
-/// The AI connection, a reviewed model, confirmed prices and the owner's limits are checked; the worst case is reserved under those
+/// The AI connection, a reviewed model, the confirmed prices the run preview was approved at and the owner's limits are checked; the
+/// approved worst case is reserved under those
 /// limits (so lookups and explanations share one monthly cap); the key is read; the one dispatch claim is recorded; the bytes are sent
 /// once; the reply is read strictly; and the request is settled from the provider's usage, or its whole reservation kept when the
 /// usage can't be trusted. Nothing is sent without a claim, and there is no retry.
@@ -62,9 +63,10 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         return Math.Min(AdvisoryAiResourcePolicy.MaximumResponseBytes, request.Model.ResponseBytes(request.Limits.MaximumInputTokens, request.Limits.MaximumOutputTokens));
     }
 
-    public async Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken)
+    public async Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, AiVersionApprovedCost approved, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(approved);
         AdvisoryAiModelProfile model = request.Model;
         AiVersionModelReply notSent = AiVersionModelReply.Of(AiVersionModelOutcome.NotSent);
         if (mode == AdvisoryAiPaidRequestMode.Disabled || cancellationToken.IsCancellationRequested) return notSent;
@@ -73,7 +75,9 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         AdvisoryAiSettings current = await settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false);
         if (!current.Connected) return notSent;
         AdvisoryAiTariff? tariff = await settings.GetLatestTariffAsync(model.ModelId, model.ServiceTier, cancellationToken).ConfigureAwait(false);
-        if (tariff is null) return notSent;
+        // The request is sent only at the prices the owner approved in the run preview: a tariff confirmed since then is a new
+        // version, and the request waits for a fresh preview rather than being silently repriced.
+        if (tariff is null || tariff != approved.Tariff) return notSent;
 
         MicroUsd reservation;
         try
@@ -84,6 +88,7 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         {
             return notSent;
         }
+        if (reservation != approved.WorstCase) return notSent;
 
         // T70-04, as for explanations: a clock that jumped forward stops paid requests for review before anything is reserved.
         if (clockWatch?.JumpedForward() == true)

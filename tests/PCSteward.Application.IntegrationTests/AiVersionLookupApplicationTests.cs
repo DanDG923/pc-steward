@@ -48,6 +48,8 @@ public sealed class AiVersionLookupApplicationTests
         Assert.IsFalse(finding.IsActionable);
         Assert.AreEqual(1, model.Calls);
         CollectionAssert.AreEqual(preview.Plan.Included[0].Request.Body.ToArray(), model.Requests[0].Body.ToArray(), "Exactly the approved bytes are asked.");
+        Assert.AreEqual(Tariff, preview.Tariff);
+        Assert.AreEqual(new AiVersionApprovedCost(Tariff, preview.Plan.Included[0].WorstCase), model.Approved[0], "Each request is asked at the price the preview showed.");
     }
 
     [TestMethod]
@@ -227,7 +229,7 @@ public sealed class AiVersionLookupApplicationTests
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":60}}
             """, "application/json"));
 
-        Assert.AreEqual(AiVersionModelOutcome.Answered, (await ledger.Client(new FakeKeys(), answered, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.Answered, (await ledger.Client(new FakeKeys(), answered, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None)).Outcome);
         AdvisoryAiSpendingSummary afterAnswer = await ledger.SummaryAsync();
         // 1,500 input tokens at $4 and 60 output at $20 per million: 6,000 + 1,200 micro-USD, settled from the reported usage.
         Assert.AreEqual(7_200, afterAnswer.Settled.Value);
@@ -235,7 +237,7 @@ public sealed class AiVersionLookupApplicationTests
 
         // A reply that never arrives keeps the whole reservation: the provider may have charged for it.
         FakeNetwork timedOut = new(_ => throw new TaskCanceledException("timed out"));
-        Assert.AreEqual(AiVersionModelOutcome.Failed, (await ledger.Client(new FakeKeys(), timedOut, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.Failed, (await ledger.Client(new FakeKeys(), timedOut, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None)).Outcome);
         AdvisoryAiSpendingSummary afterTimeout = await ledger.SummaryAsync();
         Assert.AreEqual(AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, await ledger.Store.GetLatestTariffAsync(Claude.ModelId, Claude.ServiceTier, CancellationToken.None) ?? throw new AssertFailedException("prices")).Value,
             afterTimeout.Settled.Value + afterTimeout.Outstanding.Value - afterAnswer.Settled.Value);
@@ -253,22 +255,49 @@ public sealed class AiVersionLookupApplicationTests
             AdvisoryAiSettings settings = await capped.Store.GetSettingsAsync(CancellationToken.None);
             Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await capped.Store.SaveLimitsAsync(settings.Limits with { RequestCap = new(1) }, settings.SettingsVersion, CancellationToken.None));
             FakeKeys keys = new();
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await capped.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await capped.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, capped.ApprovedFor(request), CancellationToken.None)).Outcome);
             Assert.AreEqual(0, keys.Reads, "A request over the owner's cap is refused before the key is read.");
         }
 
         await using (LedgerFixture disconnected = await LedgerFixture.CreateReadyAsync())
         {
             Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await disconnected.Store.SetConnectedAsync(false, Now, CancellationToken.None));
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await disconnected.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await disconnected.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, disconnected.ApprovedFor(request), CancellationToken.None)).Outcome);
         }
 
         await using (LedgerFixture noKey = await LedgerFixture.CreateReadyAsync())
         {
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await noKey.Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await noKey.Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, noKey.ApprovedFor(request), CancellationToken.None)).Outcome);
             AdvisoryAiSpendingSummary summary = await noKey.SummaryAsync();
             Assert.AreEqual(0, summary.Settled.Value + summary.Outstanding.Value, "With no key the reservation is released.");
         }
+        Assert.IsEmpty(network.Requests);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ARequestIsNeverRepricedAfterThePreviewWasApproved()
+    {
+        AiVersionLookupRequest request = Request();
+        FakeNetwork network = new(_ => throw new AssertFailedException("Nothing may be sent."));
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
+        AiVersionApprovedCost approved = ledger.ApprovedFor(request);
+
+        // The owner confirms higher prices after approving the run preview: the approved request is not sent at the new prices.
+        AdvisoryAiTariff higher = await ledger.Store.ConfirmTariffAsync(ledger.Rates with { Version = 0, OutputPerMillion = new(40_000_000), ConfirmedAtUtc = Now.AddMinutes(1) },
+            CancellationToken.None) ?? throw new AssertFailedException("The new prices were not confirmed.");
+        Assert.AreNotEqual(ledger.Rates.Version, higher.Version);
+        FakeKeys keys = new();
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await ledger.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, approved, CancellationToken.None)).Outcome);
+
+        // Nor is a request whose worst case no longer matches the one the owner saw, even at the current prices.
+        AiVersionApprovedCost cheaper = new(higher, approved.WorstCase);
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await ledger.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, cheaper, CancellationToken.None)).Outcome);
+
+        AdvisoryAiSpendingSummary summary = await ledger.SummaryAsync();
+        Assert.AreEqual(0, summary.Settled.Value + summary.Outstanding.Value, "Nothing is reserved for a request that needs a fresh preview.");
+        Assert.AreEqual(0, keys.Reads, "The key is not read either.");
         Assert.IsEmpty(network.Requests);
     }
 
@@ -520,7 +549,7 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionLookupRequest request)
     {
         await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
-        return await ledger.Client(keys, network, mode, reviewed).AskAsync(request, CancellationToken.None);
+        return await ledger.Client(keys, network, mode, reviewed).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None);
     }
 
     /// <summary>
@@ -532,9 +561,16 @@ public sealed class AiVersionLookupApplicationTests
         private readonly string path;
         private DateTimeOffset clock = Now.AddMinutes(1);
 
-        private LedgerFixture(string path, SqliteDatabase store) { this.path = path; Store = store; }
+        private LedgerFixture(string path, SqliteDatabase store, AdvisoryAiTariff rates) { this.path = path; Store = store; Rates = rates; }
 
         public SqliteDatabase Store { get; }
+
+        /// <summary>The tariff as the store confirmed it (with its stored version): the prices a run preview would be approved at.</summary>
+        public AdvisoryAiTariff Rates { get; }
+
+        /// <summary>The price a run preview made now would approve for <paramref name="request"/>.</summary>
+        public AiVersionApprovedCost ApprovedFor(AiVersionLookupRequest request) =>
+            new(Rates, AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, Rates));
 
         public static async Task<LedgerFixture> CreateReadyAsync()
         {
@@ -542,9 +578,9 @@ public sealed class AiVersionLookupApplicationTests
             SqliteDatabase store = new(path);
             await store.MigrateAsync(CancellationToken.None);
             await store.SetConnectedAsync(true, Now, CancellationToken.None);
-            Assert.IsNotNull(await store.ConfirmTariffAsync(ClaudeRates, CancellationToken.None));
+            AdvisoryAiTariff rates = await store.ConfirmTariffAsync(ClaudeRates, CancellationToken.None) ?? throw new AssertFailedException("The prices were not confirmed.");
             await store.DeclareContinuityAsync(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, CancellationToken.None);
-            return new(path, store);
+            return new(path, store, rates);
         }
 
         public AiVersionLedgeredModelClient Client(FakeKeys keys, FakeNetwork network, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed) =>
@@ -595,9 +631,12 @@ public sealed class AiVersionLookupApplicationTests
 
         public List<AiVersionLookupRequest> Requests { get; } = [];
 
-        public Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken)
+        public List<AiVersionApprovedCost> Approved { get; } = [];
+
+        public Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, AiVersionApprovedCost approved, CancellationToken cancellationToken)
         {
             Requests.Add(request);
+            Approved.Add(approved);
             return Task.FromResult(reply?.Invoke() ?? new AiVersionModelReply(AiVersionModelOutcome.Answered, answer(request)));
         }
     }
