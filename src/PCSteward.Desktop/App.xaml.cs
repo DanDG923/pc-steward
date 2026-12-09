@@ -155,7 +155,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             token => CeReleaseDateRefresh.ReadClockAsync(cancellation => DataOperationLease.RunReadAsync(database.GetCeReleaseDatesToReadAsync, cancellation),
                 new WingetReleaseDateSource(), (answers, cancellation) => DataOperationLease.RunAsync(inner => database.SaveCeReleaseDatesAsync(answers, inner), cancellation),
                 cancellation => DataOperationLease.RunReadAsync(database.GetCeOutstandingUpdatesAsync, cancellation), token),
-            CeSettingsFixComposition.Create(), new PCSteward.Inventory.Windows.WindowsCeAppCoverageSource(), new GatedCeFixRecordStore(database));
+            CeSettingsFixComposition.Create(), new PCSteward.Inventory.Windows.WindowsCeAppCoverageSource(), new GatedCeFixRecordStore(database), CreateAiVersionCheck(database));
         ActivateWindow(window);
         }
         catch (Exception exception)
@@ -209,6 +209,29 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             PCSteward.Domain.AdvisoryAiBuildPolicy.PaidRequests, () => DateTimeOffset.UtcNow, AdvisoryAiClockWatch.ForSystem());
         AdvisoryAiExplainService explain = new(database, database, database, workflow, availability, () => DateTimeOffset.UtcNow, IdentityRedaction());
         return (setup, explain);
+    }
+
+    /// <summary>
+    /// FR-AIV-01–10 (ADR-038, Proposed): the AI check for apps no update source knows. The saved pages, stored findings and the apps'
+    /// own addresses (read by their own registry reader, never the scan) are always composed. The page fetcher, the Claude transport
+    /// and the ledgered client are composed only when this build has a reviewed model for the check, which no build has until ADR-038
+    /// is accepted and a Claude profile reviewed; until then nothing is fetched or sent. Composing reads and sends nothing.
+    /// </summary>
+    private static AiVersionCheckService CreateAiVersionCheck(SqliteDatabase database)
+    {
+        PCSteward.Domain.AdvisoryAiProvider anthropic = PCSteward.Domain.AdvisoryAiProviders.Anthropic;
+        IReadOnlyList<PCSteward.Domain.AdvisoryAiModelProfile> reviewed = PCSteward.Domain.AdvisoryAiModelProfiles.Reviewed;
+        AiVersionCheckRunParts? run = null;
+        if (reviewed.Any(model => model.Provider == anthropic.Id))
+        {
+            PCSteward.Domain.AdvisoryAiPaidRequestMode mode = PCSteward.Domain.AdvisoryAiBuildPolicy.PaidRequests;
+            WindowsCredentialManagerStore key = new(anthropic);
+            IAiVersionModelClient model = new AiVersionLedgeredModelClient(database, database, key, new AnthropicVersionLookupClient(mode, reviewed), reviewed, mode,
+                () => DateTimeOffset.UtcNow, AdvisoryAiClockWatch.ForSystem());
+            run = new(new AiVersionLookupWorkflow(new VersionPageFetcher(), model, () => DateTimeOffset.UtcNow), database, database, reviewed, key);
+        }
+        PCSteward.Inventory.Windows.RegistryDeclaredUrlReader addresses = new(new PCSteward.Inventory.Windows.WindowsUninstallRegistry());
+        return new(database, token => Task.Run<IReadOnlyCollection<AiVersionDeclaredUrls>?>(() => addresses.ReadAll(token).Apps, token), run, () => DateTimeOffset.UtcNow, IdentityRedaction());
     }
 
     /// <summary>

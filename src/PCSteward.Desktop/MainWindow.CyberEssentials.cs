@@ -126,6 +126,8 @@ public sealed partial class MainWindow
                     AddCyberEssentialsPatchClock(panel, waiting, clockAt);
             }
 
+            // FR-AIV-10: the AI page check for apps no update source knows; its findings are notes that never change a result.
+            AddAiVersionCheckSection(panel);
             if (ceScan is { } scan) AddCyberEssentialsScanComparison(panel, scan);
             Button import = StewardVisuals.ActionButton(CeScanReportParser.ImportLabel, CeScanReportParser.ImportHelp);
             import.IsEnabled = !ceFixing && !ceChecking;
@@ -206,6 +208,8 @@ public sealed partial class MainWindow
             ceChecking = false;
         }
 
+        // FR-AIV-01: the AI check's apps follow the latest scan, so its section is read again with each check (local reads only).
+        if (!ceCheckFailed) await LoadAiVersionCheckAsync();
         if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
     }
 
@@ -356,7 +360,7 @@ public sealed partial class MainWindow
         }
 
         CeEvidenceReport report = CeEvidenceReportBuilder.Build(
-            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan, ceAppCoverageFacts),
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan, ceAppCoverageFacts, AiVersionFindings: aiVersionState?.Findings),
             CultureInfo.CurrentCulture, TimeZoneInfo.Local);
         FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
         picker.FileTypeChoices.Add("Web page", [".html"]);

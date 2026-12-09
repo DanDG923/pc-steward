@@ -64,6 +64,10 @@ public sealed class AiVersionLookupBoundaryTests
             Path.Combine(src, "PCSteward.Application", "AiVersionCheckPresentation.cs"),
             // FR-AIV-10: the evidence report shows findings as notes under the apps to confirm; it acts on nothing.
             Path.Combine(src, "PCSteward.Application", "CyberEssentialsEvidenceReport.cs"),
+            // FR-AIV-01 to FR-AIV-10: the check's one service for the desktop page, the page itself, and the one composition.
+            Path.Combine(src, "PCSteward.Application", "AiVersionCheckService.cs"),
+            Path.Combine(src, "PCSteward.Desktop", "MainWindow.AiVersionCheck.cs"),
+            Path.Combine(src, "PCSteward.Desktop", "App.xaml.cs"),
         ];
         foreach (string file in Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
@@ -100,6 +104,32 @@ public sealed class AiVersionLookupBoundaryTests
         string transport = Source("PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs");
         foreach (string forbidden in new[] { "IAdvisoryAiCredentialStore", "ReadForDispatchAsync", "IAdvisoryAiLedger", "ReserveAsync", "SettleAsync" })
             Assert.IsFalse(transport.Contains(forbidden, StringComparison.Ordinal), forbidden);
+    }
+
+    [TestMethod]
+    [Description("FR-AIV-08 (ADR-038, Proposed): the desktop composes the page fetcher, the Claude transport and the ledgered client only when this build has a reviewed Anthropic model, and the page never reaches an update job, a mapping or the network itself.")]
+    public void TheDesktopFetchesAndSendsOnlyWhenABuildHasAReviewedModelForTheCheck()
+    {
+        string app = Source("PCSteward.Desktop", "App.xaml.cs");
+        int start = app.IndexOf("private static AiVersionCheckService CreateAiVersionCheck(", StringComparison.Ordinal);
+        Assert.IsGreaterThan(-1, start);
+        int end = app.IndexOf("\n    }", start, StringComparison.Ordinal);
+        string composition = app[start..end];
+        int gate = composition.IndexOf("if (reviewed.Any(model => model.Provider == anthropic.Id))", StringComparison.Ordinal);
+        Assert.IsGreaterThan(-1, gate, "the run's pieces sit behind the reviewed-model gate");
+        foreach (string piece in new[] { "new VersionPageFetcher(", "new AnthropicVersionLookupClient(", "new AiVersionLedgeredModelClient(", "new AiVersionLookupWorkflow(" })
+        {
+            Assert.AreEqual(1, Regex.Count(app, Regex.Escape(piece)), piece);
+            Assert.IsGreaterThan(gate, composition.IndexOf(piece, StringComparison.Ordinal), piece);
+        }
+        StringAssert.Contains(composition, "AdvisoryAiBuildPolicy.PaidRequests");
+        StringAssert.Contains(composition, "AdvisoryAiModelProfiles.Reviewed");
+
+        string page = Source("PCSteward.Desktop", "MainWindow.AiVersionCheck.cs");
+        foreach (string forbidden in new[] { "HttpClient", "VersionPageFetcher", "AnthropicVersionLookupClient", "ReadForDispatchAsync", "UpdateJob", "ManualMapping", "ApprovedUpdateJob", "Process." })
+            Assert.IsFalse(page.Contains(forbidden, StringComparison.Ordinal), forbidden);
+        // A run sends only inside the exclusive data-operation lease, after the owner approved the preview.
+        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunAsync(preview, token)");
     }
 
     private static readonly string[] ForbiddenInStore =

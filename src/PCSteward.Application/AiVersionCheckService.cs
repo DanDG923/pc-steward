@@ -1,0 +1,214 @@
+using PCSteward.Domain;
+
+namespace PCSteward.Application;
+
+/// <summary>
+/// FR-AIV-01–03, FR-AIV-10: what the AI check shows before any run: the apps it may check (with their candidate pages), where those
+/// pages come from, the pages the owner saved, each app's newest stored finding, and the inventory's app names for the page.
+/// <see cref="AddressesRead"/> is false when the apps' own addresses couldn't be read, so the page says so instead of a low count.
+/// </summary>
+public sealed record AiVersionCheckState(
+    IReadOnlyList<AiVersionLookupApp> Apps,
+    AiVersionSourceCoverage Coverage,
+    IReadOnlyDictionary<string, string> OwnerUrls,
+    IReadOnlyList<AiVersionFinding> Findings,
+    IReadOnlyDictionary<string, string> AppNames,
+    bool AddressesRead)
+{
+    public static AiVersionCheckState Empty { get; } = new([], new(0, 0, 0, 0, 0), new Dictionary<string, string>(), [], new Dictionary<string, string>(), true);
+}
+
+/// <summary>Why a run can't be prepared now. Each has words in <see cref="AiVersionCheckService.BlockText"/>.</summary>
+public enum AiVersionCheckBlock
+{
+    None,
+
+    /// <summary>This build offers no reviewed model for the check (until ADR-038 is accepted and a Claude profile reviewed).</summary>
+    NotInThisBuild,
+    NoApps,
+    NotConnected,
+
+    /// <summary>No reviewed model's provider has a saved key.</summary>
+    NoModelWithKey,
+    PricesNotConfirmed,
+    Unavailable,
+}
+
+/// <summary>What a run would use: the model and the confirmed prices it is priced at, or why there is none.</summary>
+public sealed record AiVersionCheckReadiness(AdvisoryAiModelProfile? Model, AdvisoryAiTariff? Tariff, AiVersionCheckBlock Block)
+{
+    public bool CanPrepare => Block == AiVersionCheckBlock.None && Model is not null && Tariff is not null;
+
+    public static AiVersionCheckReadiness Blocked(AiVersionCheckBlock block) => new(null, null, block);
+}
+
+/// <summary>
+/// The pieces a run needs, composed by the desktop app only when this build offers a reviewed model for the check: the workflow
+/// (with its page fetcher and ledgered model client), the AI settings and spending ledger, the reviewed models and the one key store.
+/// </summary>
+public sealed record AiVersionCheckRunParts(
+    AiVersionLookupWorkflow Workflow,
+    IAdvisoryAiSettingsStore Settings,
+    IAdvisoryAiLedger Ledger,
+    IReadOnlyList<AdvisoryAiModelProfile> ReviewedModels,
+    IAdvisoryAiCredentialStore Credentials);
+
+/// <summary>
+/// FR-AIV-01–10 (ADR-038): the AI check's one service for the desktop page. Loading reads the apps' own addresses, the saved pages
+/// and the stored findings, and nothing else. A run is two owner steps: <see cref="PrepareAsync"/> fetches the pages and builds the
+/// exact requests (nothing reaches a model), and <see cref="RunAsync"/> sends exactly the preview the owner approved and saves the
+/// findings. Without <see cref="AiVersionCheckRunParts"/> (every build until ADR-038 is accepted) nothing is fetched or sent: the
+/// owner can still save pages and read stored findings.
+/// <para>
+/// The caller holds the common data gate around each call that touches the database: a read lease for
+/// <see cref="LoadAsync"/>, <see cref="ReadinessAsync"/> and the saved-page writes' callers as for other stores, and the exclusive
+/// lease for <see cref="RunAsync"/>, which recovers interrupted ledger rows first. <see cref="PrepareAsync"/> reads nothing stored and
+/// runs outside the gate, because it waits on the network.
+/// </para>
+/// </summary>
+public sealed class AiVersionCheckService
+{
+    private readonly IAiVersionLookupStore store;
+    private readonly Func<CancellationToken, Task<IReadOnlyCollection<AiVersionDeclaredUrls>?>> declaredUrls;
+    private readonly AiVersionCheckRunParts? run;
+    private readonly Func<DateTimeOffset> utcNow;
+    private readonly DiagnosticRedactionContext? redaction;
+
+    /// <param name="store">The saved pages and findings.</param>
+    /// <param name="declaredUrls">Reads the apps' own update and about addresses; null when they couldn't be read.</param>
+    /// <param name="run">The run's pieces, or null in a build that offers no reviewed model for the check.</param>
+    /// <param name="utcNow">The clock.</param>
+    /// <param name="redaction">The PC's account, domain and computer names, removed from every request as from explanations.</param>
+    public AiVersionCheckService(IAiVersionLookupStore store, Func<CancellationToken, Task<IReadOnlyCollection<AiVersionDeclaredUrls>?>> declaredUrls,
+        AiVersionCheckRunParts? run, Func<DateTimeOffset> utcNow, DiagnosticRedactionContext? redaction = null)
+    {
+        this.redaction = redaction;
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.declaredUrls = declaredUrls ?? throw new ArgumentNullException(nameof(declaredUrls));
+        this.run = run;
+        this.utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
+    }
+
+    /// <summary>True only when this build can fetch pages and ask a model.</summary>
+    public bool CanCheck => run is not null;
+
+    /// <summary>
+    /// FR-AIV-01: the apps a run may check, from the latest scan: only those both trusted sources left with no candidate at all
+    /// ("No update source"), each once, with its inventory name, publisher and version.
+    /// </summary>
+    public static IReadOnlyList<AiVersionCandidateApp> Candidates(IEnumerable<InventoryRow> rows, IEnumerable<UpdateIntelligenceItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(items);
+        HashSet<string> eligible = new(items.Where(AiVersionLookupEligibility.IsEligible).Select(item => item.StableProductKey), StringComparer.Ordinal);
+        return [.. rows
+            .Where(row => !string.IsNullOrWhiteSpace(row.StableProductKey) && eligible.Contains(row.StableProductKey))
+            .DistinctBy(row => row.StableProductKey, StringComparer.Ordinal)
+            .Select(row => new AiVersionCandidateApp(row.StableProductKey, row.Name, string.IsNullOrWhiteSpace(row.Publisher) ? null : row.Publisher,
+                string.IsNullOrWhiteSpace(row.Version) ? null : row.Version))];
+    }
+
+    /// <summary>Reads the apps' own addresses, the saved pages and the newest findings. Nothing is fetched.</summary>
+    public async Task<AiVersionCheckState> LoadAsync(IReadOnlyList<AiVersionCandidateApp> candidates, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        IReadOnlyCollection<AiVersionDeclaredUrls>? declared;
+        try
+        {
+            declared = await declaredUrls(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            declared = null;
+        }
+        IReadOnlyDictionary<string, string> owner = await store.GetOwnerUrlsAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<AiVersionFinding> findings = await store.GetLatestFindingsAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared ?? [], owner);
+        Dictionary<string, string> names = new(StringComparer.Ordinal);
+        foreach (AiVersionCandidateApp app in candidates) names.TryAdd(app.StableProductKey, app.DisplayName);
+        // Only findings for apps still on the list are shown: an app that has since gained an update source, or was removed, drops out.
+        return new(apps, AiVersionLookupApps.Coverage(apps), owner, [.. findings.Where(finding => names.ContainsKey(finding.StableProductKey))], names, declared is not null);
+    }
+
+    public Task<AiVersionUrlProblem> SaveOwnerUrlAsync(string stableProductKey, string url, CancellationToken cancellationToken) =>
+        store.SaveOwnerUrlAsync(stableProductKey, url, utcNow(), cancellationToken);
+
+    public Task RemoveOwnerUrlAsync(string stableProductKey, CancellationToken cancellationToken) => store.RemoveOwnerUrlAsync(stableProductKey, cancellationToken);
+
+    /// <summary>
+    /// What a run would use now: the default (or only) reviewed model whose provider has a saved key, and its confirmed prices.
+    /// Reads settings, the key's presence (never the key) and the tariff.
+    /// </summary>
+    public async Task<AiVersionCheckReadiness> ReadinessAsync(AiVersionCheckState state, string? ownerPick, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (run is null) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NotInThisBuild);
+        if (state.Apps.Count == 0) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NoApps);
+        AdvisoryAiSettings current = await run.Settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false);
+        if (!current.Connected) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NotConnected);
+        AdvisoryAiCredentialPresence presence = await run.Credentials.CheckPresenceAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<AdvisoryAiModelProfile> available = AiVersionLookupModels.Available(run.ReviewedModels,
+            presence == AdvisoryAiCredentialPresence.Present ? [run.Credentials.Provider] : []);
+        if (AiVersionLookupModels.Choose(available, ownerPick) is not AdvisoryAiModelProfile model) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NoModelWithKey);
+        AdvisoryAiTariff? tariff = await run.Settings.GetLatestTariffAsync(model.ModelId, model.ServiceTier, cancellationToken).ConfigureAwait(false);
+        if (tariff is null || !tariff.IsCurrent(utcNow()) || tariff.Validate(model) != AdvisoryAiTariffProblem.None)
+            return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.PricesNotConfirmed);
+        return new(model, tariff, AiVersionCheckBlock.None);
+    }
+
+    /// <summary>
+    /// Fetches each app's page and builds the exact requests, priced at <paramref name="ready"/>'s tariff. Nothing reaches a model.
+    /// Returns the preview and its words; approving it is the owner's next step.
+    /// </summary>
+    public async Task<(AiVersionRunPreview? Preview, AiVersionPreviewView? View)> PrepareAsync(AiVersionCheckState state, AiVersionCheckReadiness ready,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(ready);
+        if (run is null || !ready.CanPrepare) return (null, null);
+        AiVersionRunPreview preview = await run.Workflow.PrepareAsync(state.Apps, ready.Model!, ready.Tariff!, AiVersionRunSettings.Defaults, redaction, cancellationToken).ConfigureAwait(false);
+        return (preview, AiVersionCheckPresentation.Preview(preview, state.Coverage, state.AppNames));
+    }
+
+    /// <summary>
+    /// Sends exactly the approved <paramref name="preview"/> and saves a finding for every app in it. Each request is sent only at the
+    /// preview's prices (a tariff confirmed since then sends nothing). The caller holds the exclusive data-operation lease.
+    /// </summary>
+    public async Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        if (run is null) return [];
+        _ = await run.Ledger.RecoverInterruptedAsync(utcNow(), CancellationToken.None).ConfigureAwait(false);
+        IReadOnlyList<AiVersionFinding> findings = await run.Workflow.RunAsync(preview, cancellationToken).ConfigureAwait(false);
+        // The findings are saved even when the owner stopped part-way: what was asked has been paid for and is evidence.
+        await store.SaveFindingsAsync(findings, CancellationToken.None).ConfigureAwait(false);
+        return findings;
+    }
+
+    /// <summary>Plain words for a blocked run.</summary>
+    public static string BlockText(AiVersionCheckBlock block) => block switch
+    {
+        AiVersionCheckBlock.None => string.Empty,
+        AiVersionCheckBlock.NotInThisBuild => "This version of PC Steward doesn't ask AI about app versions yet. You can save a page for an app now; the check will use it once it's turned on.",
+        AiVersionCheckBlock.NoApps => "Every app has an update source, so there's nothing for the AI check to look at.",
+        AiVersionCheckBlock.NotConnected => "AI isn't connected. Connect it in Settings first.",
+        AiVersionCheckBlock.NoModelWithKey => "No AI key that this check can use is saved. Add your Anthropic key in Settings first.",
+        AiVersionCheckBlock.PricesNotConfirmed => "Confirm the model's current prices in Settings first. Confirmed prices last 24 hours.",
+        AiVersionCheckBlock.Unavailable => "PC Steward couldn't read its AI settings just now. Nothing was fetched or sent. Try again.",
+        _ => "The AI check can't run just now.",
+    };
+
+    /// <summary>Plain words for a saved page that was refused.</summary>
+    public static string UrlProblemText(AiVersionUrlProblem problem) => problem switch
+    {
+        AiVersionUrlProblem.None => "Saved.",
+        AiVersionUrlProblem.Missing => "Enter the page's address.",
+        AiVersionUrlProblem.TooLong => "That address is too long.",
+        AiVersionUrlProblem.NotAbsolute => "Enter the whole address, starting with https://.",
+        AiVersionUrlProblem.NotHttps => "Only https:// pages can be used.",
+        AiVersionUrlProblem.HasUserInfo => "The address can't contain a user name or password.",
+        AiVersionUrlProblem.NotDefaultPort => "The address can't name a port.",
+        AiVersionUrlProblem.IpLiteral or AiVersionUrlProblem.NotPublicName => "Use a page on the app maker's public website, not a number or a local name.",
+        _ => "PC Steward can't use that address.",
+    };
+}

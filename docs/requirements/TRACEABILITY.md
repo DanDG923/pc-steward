@@ -91,6 +91,14 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: the Cyber Essentials page section (2026-12-09)
+
+`FR-AIV-01`, `FR-AIV-02`, `FR-AIV-08`, `FR-AIV-10`, `FR-BUD-01`; [brief](V3_AI_VERSION_LOOKUP.md).
+
+- `AiVersionCheckServiceTests`: candidates from the latest scan, loading fetches nothing, nothing prepared or sent without the run's pieces, readiness blocked with words until connected, keyed and priced (24 hours), a run saves every app's finding, every block and address problem worded.
+- `AiVersionLookupApplicationTests.ARequestIsNeverRepricedAfterThePreviewWasApproved`: a tariff confirmed after the preview, or a changed worst case, sends nothing and reserves nothing.
+- `AiVersionLookupBoundaryTests.TheDesktopFetchesAndSendsOnlyWhenABuildHasAReviewedModelForTheCheck`: the fetcher, transport and ledgered client are composed once, behind the reviewed-model gate; the page names no network, key, update job or mapping, and sends only inside the exclusive data lease.
+
 # AI check for outdated apps: the apps' own addresses and stored findings (2026-12-09)
 
 `FR-AIV-02`, `FR-AIV-03`, `FR-AIV-06`, `FR-AIV-08`, `FR-AIV-10`; [brief](V3_AI_VERSION_LOOKUP.md).
