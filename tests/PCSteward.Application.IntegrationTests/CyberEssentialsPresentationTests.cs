@@ -30,6 +30,7 @@ public sealed class CyberEssentialsPresentationTests
         Unlock = new(6, 8),
         WindowsPatches = new(Now.AddHours(-6), [], Now.AddDays(-20), []),
         OutstandingAppUpdates = [],
+        AppUpdatesCheckedUtc = Now.AddHours(-2),
         InstalledApps = [],
         UserAccess = new(false, 1, 5),
         Antimalware = [new("Microsoft Defender Antivirus", true, true)],
@@ -185,6 +186,20 @@ public sealed class CyberEssentialsPresentationTests
         Assert.IsFalse(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.LocalOnly)]));
         Assert.IsTrue(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.Cached), Source("chocolatey", SourceSnapshotState.Unavailable)]));
         Assert.IsTrue(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.Live)]));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04b")]
+    public void TheUpdateCheckTimeIsTheOldestSourceWithAResult()
+    {
+        SourceSnapshot winget = Source("winget", SourceSnapshotState.Live) with { LastSuccessAt = Now.AddHours(-1) };
+        SourceSnapshot chocolatey = Source("chocolatey", SourceSnapshotState.Cached) with { LastSuccessAt = Now.AddDays(-9) };
+        Assert.AreEqual(Now.AddDays(-9), CeReadinessPresenter.UpdateSourcesCheckedAt([winget, chocolatey]));
+        Assert.AreEqual(Now.AddHours(-1), CeReadinessPresenter.UpdateSourcesCheckedAt([winget, Source("chocolatey", SourceSnapshotState.Unavailable)]));
+        Assert.IsNull(CeReadinessPresenter.UpdateSourcesCheckedAt([Source("winget", SourceSnapshotState.LocalOnly)]));
+        CeCheckResult stale = CeReadinessRules.Evaluate(Ready with { AppUpdatesCheckedUtc = Now.AddDays(-9) }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual("No app updates were waiting when PC Steward last checked, on 29 November 2026. That's more than 3 days ago, so an update released since may be missing.", CeReadinessPresenter.Finding(stale));
+        StringAssert.StartsWith(CeReadinessPresenter.HowToFix(stale), "Check for updates on the Updates page");
     }
 
     [TestMethod]
