@@ -7,20 +7,25 @@ param(
     # Default: %LOCALAPPDATA%\PCSteward-Release.
     [string]$WorkRoot,
     # Only read and report where things stand. Nothing is merged, started or signed.
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    # The pc-steward clone to use. Default: the clone this script is in, else the current folder. The script fetches what it
+    # needs and works in separate checkouts, so the clone's own branch and files are left as they are (no pull needed).
+    [string]$RepositoryRoot
 )
 
 # Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): one command for a signed TEST MSI of v3/ce-plus, for the settings-fix
 # VM run (docs/review/ADR-037_VM_RUNBOOK.md). Run it in Windows PowerShell 5.1 as the owner, not elevated, from this
 # repository, with the GitHub CLI (gh) signed in and the YubiKey to hand. It runs the reviewed steps in order and checks each:
-#   1. If v3/ce-plus can't build signed test MSIs yet, the open pull request that brings that change is merged into
-#      v3/ce-plus (never into phase/4-beta) once the owner types its number and its checks pass.
+#   1. If v3/ce-plus can't build signed test MSIs yet, the one open pull request that brings that change is merged into
+#      v3/ce-plus (never into phase/4-beta) once its checks pass, at exactly the commit checked here. Starting the script is
+#      the owner's go-ahead (owner request 2026-12-09: "literally all I do is the yubi bit").
 #   2. release-payload.yml on v3/ce-plus at exactly the branch's head, waited for. A green run at that commit is reused.
 #   3. Its pc-steward-release-payload artefact is downloaded and must have the SHA-256 GitHub recorded.
 #   4. New-PCStewardRelease.ps1 from a checkout of exactly that commit checks the run and the payload again and signs with the
 #      YubiKey (PIN and a touch per signature).
 # It never publishes: it never runs Publish-PCStewardRelease.ps1, publish-release.yml or Start-PCStewardRelease.ps1, and
 # those accept phase/4-beta only anyway. The MSI's version ends in -ce-plus-test. Install it in the test VM only.
+# It can run from a copy outside the clone (see RELEASING.md); it never pulls or changes the clone's checked-out branch.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop') { throw 'Run this script in Windows PowerShell 5.1 (powershell.exe).' }
 foreach ($module in @('Management', 'Utility')) {
@@ -35,7 +40,17 @@ $testBranch = 'v3/ce-plus'
 $payloadWorkflow = 'release-payload.yml'
 $artifactName = 'pc-steward-release-payload'
 $testSuffix = 'ce-plus-test'
-$repositoryRoot = Split-Path -Parent $PSScriptRoot
+# The clone: given, or the one this script is in, or the current folder; it must be this repository's clone.
+function Test-PCStewardClone([string]$Path) {
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+    $ErrorActionPreference = 'Continue'
+    $url = (& git -C $Path remote get-url origin 2>$null | Select-Object -First 1)
+    return $LASTEXITCODE -eq 0 -and [string]$url -cmatch '\Ahttps://github\.com/DanDG923/pc-steward(\.git)?\z'
+}
+if ($RepositoryRoot) { $repositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot) }
+elseif (Test-PCStewardClone (Split-Path -Parent $PSScriptRoot)) { $repositoryRoot = Split-Path -Parent $PSScriptRoot }
+else { $repositoryRoot = (Get-Location).ProviderPath }
+if (!(Test-PCStewardClone $repositoryRoot)) { throw "$repositoryRoot is not a clone of https://github.com/$repository. Run this from your pc-steward folder, or give -RepositoryRoot <that folder>." }
 $releaseFolder = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'PCSteward-Release'
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
 if (!$WorkRoot) { $WorkRoot = $releaseFolder }
@@ -117,9 +132,6 @@ if ($merge) {
 Write-Host "Then: $payloadWorkflow builds the branch head, its payload is downloaded and checked, and New-PCStewardRelease.ps1"
 Write-Host "signs the MSI with the YubiKey (PIN and a touch per signature). The signed files go in $work."
 if ($CheckOnly) { Write-Host 'CheckOnly: nothing was changed.'; return }
-$expected = if ($merge) { "$($merge.number)" } else { 'SIGN' }
-$answer = Read-Host "Type $expected to go ahead"
-if ($answer -cne $expected) { throw 'Not confirmed. Nothing was changed.' }
 
 # 1. The merge into v3/ce-plus, of exactly the commit checked above.
 if ($merge) {

@@ -4,9 +4,10 @@ namespace PCSteward.ArchitectureTests;
 
 /// <summary>
 /// Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): scripts/Start-PCStewardV3TestBuild.ps1, the owner's one command for
-/// a signed TEST MSI of v3/ce-plus for the settings-fix VM run. It works on v3/ce-plus only, merges only into that branch and
-/// only the commit it checked, after the owner confirms, signs only through that commit's own New-PCStewardRelease.ps1, and
-/// never publishes, tags, pushes or deletes anything.
+/// a signed TEST MSI of v3/ce-plus for the settings-fix VM run. Starting it is the owner's go-ahead (the owner asked for the
+/// YubiKey to be the only manual step). It works on v3/ce-plus only, merges only into that branch, only the commit it checked
+/// and only after its checks pass, signs only through that commit's own New-PCStewardRelease.ps1, and never publishes, tags,
+/// pushes, pulls or deletes anything.
 /// </summary>
 [TestClass]
 public sealed class ReleaseV3TestBuildBoundaryTests
@@ -39,15 +40,15 @@ public sealed class ReleaseV3TestBuildBoundaryTests
     }
 
     [TestMethod]
-    public void ItMergesOnlyTheCheckedCommitIntoV3AfterTheOwnerConfirms()
+    public void ItMergesOnlyTheCheckedCommitIntoV3AfterItsChecksPass()
     {
         string script = Script();
-        StringAssert.Contains(script, "$answer = Read-Host \"Type $expected to go ahead\"");
-        StringAssert.Contains(script, "if ($answer -cne $expected) { throw 'Not confirmed. Nothing was changed.' }");
         Assert.AreEqual(1, Regex.Count(script, @"'pr', 'merge'"));
+        Assert.IsFalse(Regex.IsMatch(Code(script), @"'(pull|checkout|switch|reset|stash|clean)'"), "the owner's clone is never changed");
+        StringAssert.Contains(script, "if ($candidates.Count -ne 1) {");
         StringAssert.Contains(script, "@('pr', 'merge', $prNumber, '--repo', $repository, '--merge', '--match-head-commit', $prHead)");
         StringAssert.Contains(script, "'pr', 'list', '--repo', $repository, '--base', $testBranch, '--state', 'open'");
-        Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("$answer = Read-Host", StringComparison.Ordinal));
+        Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("if ($CheckOnly) {", StringComparison.Ordinal));
         Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("& gh pr checks $prNumber", StringComparison.Ordinal));
         // The commit built is the branch head from local git, and the run used must be at exactly that commit on v3/ce-plus.
         foreach (Match assignment in Regex.Matches(script, @"\$commit = (\S+)"))
