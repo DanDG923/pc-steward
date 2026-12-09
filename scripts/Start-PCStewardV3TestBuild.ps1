@@ -213,9 +213,14 @@ Write-Host 'Signing. Have the YubiKey ready: its PIN, then a touch for each sign
 & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $signingScript -PayloadZip $zip -RunId $runId -OutputRoot $signed
 if ($LASTEXITCODE -ne 0) { throw "Signing did not finish (exit code $LASTEXITCODE). The checkout is kept at $checkout. Fix the cause, then run this script again." }
 Remove-PCStewardCheckout $checkout
+# The MSI file is named by its numeric MSI version (PCSteward-0.1.22.msi), so the test suffix is checked in the release record
+# New-PCStewardRelease.ps1 writes beside it, whose product version must end in -ce-plus-test.
 $msi = @(Get-ChildItem -LiteralPath $signed -Recurse -Filter '*.msi' -File)
-if ($msi.Count -ne 1 -or $msi[0].Name -notmatch [regex]::Escape("-$testSuffix")) { throw "Expected one $testSuffix MSI in $signed, found $($msi.Count)." }
+$records = @(Get-ChildItem -LiteralPath $signed -Recurse -Filter 'release.json' -File)
+if ($msi.Count -ne 1 -or $records.Count -ne 1) { throw "Expected one signed MSI and one release.json in $signed, found $($msi.Count) and $($records.Count)." }
+$productVersion = [string]((Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json).productVersion)
+if (!$productVersion.EndsWith("-$testSuffix", [StringComparison]::Ordinal)) { throw "The signed MSI's product version is $productVersion, not a -$testSuffix build. Do not install it." }
 Write-Host ''
-Write-Host "Signed TEST MSI: $($msi[0].FullName)"
+Write-Host "Signed TEST MSI ($productVersion): $($msi[0].FullName)"
 Write-Host 'Copy it into the test VM only and install it there (msiexec /i, or double-click). Never publish it or install it on a PC you use.'
 Write-Host 'Then follow docs/review/ADR-037_VM_RUNBOOK.md.'

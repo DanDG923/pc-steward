@@ -38,6 +38,9 @@ public sealed class ReleaseV3TestBuildBoundaryTests
         StringAssert.Contains(script, "$null = Invoke-PCStewardGit @('worktree', 'add', '--detach', $checkout, $commit)");
         StringAssert.Contains(script, "$signingScript = Join-Path $checkout 'scripts\\New-PCStewardRelease.ps1'");
         StringAssert.Contains(script, "-File $signingScript -PayloadZip $zip -RunId $runId -OutputRoot $signed");
+        // Dan's first run: the MSI is named by its numeric version, so the test suffix is checked in release.json instead.
+        StringAssert.Contains(script, "if (!$productVersion.EndsWith(\"-$testSuffix\", [StringComparison]::Ordinal)) { throw");
+        Assert.IsFalse(script.Contains("$msi[0].Name -notmatch", StringComparison.Ordinal), "the MSI's file name has no test suffix");
     }
 
     [TestMethod]
