@@ -49,6 +49,36 @@
 - **Limits:** requirement wording was checked against secondary sources only (the NCSC v3.3 PDF couldn't be fetched from the build environment). Security Center's state bits are undocumented. Waiting app updates are Review until the 14-day clock (step 2).
 - **Tests:** Domain rules 32 passed; presentation 29 passed (Linux build); architecture tests pass apart from the 24 that need the Windows-built helper. Desktop and the Windows smoke test are proved in CI only.
 
+**AI check for outdated apps: outside review fixes (2026-12-08; ADR-038 revision 2, code and tests; not wired into the app, no paid request, no release).** Requirements: `FR-AIV-02` to `FR-AIV-11`. The owner forwarded an outside review of ADR-038: accept option C once four items are fixed.
+- **Fixes 1–4:**
+  - A match stays Confirm ("matches a page the app itself declared"), and a newer version is "Confirm: age unknown" with no first-seen clock (`AiVersionCeRules`).
+  - The quoted version must come just after this app's distinctive name words in the same excerpt, so a two-product page never gives the other product's version (`AiVersionAppName`).
+  - A hand-checked sample of real "No update source" apps is scored beside the WinGet shadow score (`AiVersionAccuracyReport`).
+- **Anthropic (A3), checked against the docs on 2026-12-08:**
+  - The key goes in `Authorization: Bearer` (the API overview calls `x-api-key` a legacy fallback).
+  - Every Claude request must ask for low effort.
+  - Thinking blocks are skipped, with a mock-transport test.
+  - The output tokens each request uses are kept on the finding, to size the 1,024 limit in the host test.
+  - The retention note is corrected: Anthropic doesn't retain API content by default, and Opus 5.5 is not a covered model.
+  - Open for the owner: which Anthropic organisation owns the key (Defense Access allows no static keys from 15 Dec 2026).
+- **Tightening:**
+  - Every rigged page also holds with the AI-phrase filter off.
+  - Text hidden by the page's own stylesheet is removed, and excerpts are called "likely visible".
+  - Release feeds (appcasts, GitHub releases, RSS/Atom naming the app, JSON version files) are read by code with no model (`AiVersionFeedReader`).
+  - An installer URL's query is dropped.
+  - The preview has a short line per app.
+- **Tests:**
+  - Domain: 1,115 passed, including the new `AiVersionReviewFixesTests`. With the name rule or the stylesheet rule removed, 17 of its tests fail.
+  - `AiVersionLookupApplicationTests`: 19 passed on Linux against fakes.
+  - The architecture failures that need Windows-built projects are unchanged.
+
+**AI check for outdated apps, first slice (2026-12-08; design, domain code, adapters and tests; not wired into the app, no paid request, no release).** Requirements: `FR-AIV-01` to `FR-AIV-09` ([brief](requirements/V3_AI_VERSION_LOOKUP.md)), ADR-038 (Proposed), proposed ADR-028 addendum A3. Owner: "I think using AI to scan the machine for outdated apps is a real addition that it could have"; chose Claude through the Anthropic API, Claude Opus 5.5 by default, selectable from the models the owner's keys reach.
+- **What it does:** for apps with no update source only, PC Steward fetches one vendor page itself (owner-saved, update-info or about URL; never a model's), strips hidden content, refuses pages with text aimed at AI, and sends Claude only the redacted name, publisher, host and short excerpts. Claude must quote the line with the version; code checks the quote and compares versions. Unknown is a normal result and no finding is actionable.
+- **Built:** `AiVersionSourcePolicy`, `AiVersionPageText`, `AiVersionLookupRequest`, `AiVersionFinding`, `AiVersionLookupRun`, `AnthropicMessages` (Domain); `AiVersionLookupWorkflow` (Application); `VersionPageFetcher` and `AnthropicVersionLookupClient` (raw `HttpClient`, exact bytes, closed headers). Anthropic is a registered provider; the factory reset now also removes its key.
+- **Gated:** `claude-opus-5-5` is a candidate profile, not reviewed; paid requests stay disabled.
+- **Tests:** Domain 1,062 passed, all new tests included (`AiVersionLookupTests`, `AiVersionPromptInjectionTests`, `AnthropicMessagesTests`); `AiVersionLookupApplicationTests` 14 passed on Linux against fakes; `AiVersionLookupBoundaryTests` (3) pass, and the network allow-list in `SelfUpdateBoundaryTests` now names the fetcher and the Claude client. Architecture and integration tests that need Windows-built projects were not run here; CI runs them.
+- **Next:** registry URLs, storing findings, the preview and approval page, ledger reservation, Cyber Essentials page integration after PR #196, host test with the shadow accuracy score.
+
 **Release script checkout cleanup (2026-12-04; script, tests and docs; no host action, no release).** Requirements: `TM-19`, ADR-032 revision 2 §12. Owner, after 0.1.22 was published: "All done, outside of the clean up bit failed again", then "Yes please" to fixing it.
 - **Cause**, reproduced outside OneDrive with plain git: OneDrive marks folders read-only, and `git worktree remove` cannot delete a read-only folder in the checkout's record under `.git\worktrees`. It exits 255, deleting the checkout but leaving the record. `git worktree prune` fails the same way but exits 0.
 - **Fix:** `Remove-PCStewardCheckout` now clears the read-only flag on that record's folders only (it deletes nothing itself), runs `git worktree prune`, and warns only if the checkout or its record is still there.

@@ -83,6 +83,35 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: outside review fixes (2026-12-08)
+
+`FR-AIV-02` to `FR-AIV-11`, ADR-038 revision 2; [brief](V3_AI_VERSION_LOOKUP.md).
+
+- `AiVersionReviewFixesTests` covers:
+  - the Cyber Essentials effects (`FR-AIV-10`);
+  - two-product pages and name words (`FR-AIV-04`);
+  - the hand-checked sample (`FR-AIV-09`);
+  - low effort (`FR-AIV-07`);
+  - rigged pages with the filter off, and stylesheet-hidden text (`FR-AIV-05`);
+  - feeds and DTD refusal (`FR-AIV-11`);
+  - dropped installer queries (`FR-AIV-02`).
+- `AiVersionLookupApplicationTests` adds:
+  - a feed settled without a model;
+  - the filter off end to end;
+  - the preview summary;
+  - thinking blocks and output usage.
+- `AiVersionLookupBoundaryTests` now requires the Bearer header and forbids `x-api-key` and workspace headers.
+
+# AI check for outdated apps, first slice (2026-12-08)
+
+`FR-AIV-01` to `FR-AIV-09`, ADR-038 (Proposed), proposed ADR-028 addendum A3; [brief](V3_AI_VERSION_LOOKUP.md), which maps each requirement to its code and tests.
+
+- `AiVersionLookupTests` covers source URLs, redirects, public addresses, page reduction, excerpts, the request body, answer reading, decisions in code, model choice, the run cap, eligibility and the shadow score.
+- `AiVersionPromptInjectionTests` covers 20 pages aimed at AI, fake versions in hidden elements, JSON break-outs, 13 rule-breaking model answers and installer-supplied names.
+- `AnthropicMessagesTests` covers the request body and the strict reading of Anthropic replies.
+- `AiVersionLookupApplicationTests` covers the workflow, the page fetcher and the Claude client against fakes.
+- `AiVersionLookupBoundaryTests` checks the fetcher and client settings and that only the check names its findings and ports; `SelfUpdateBoundaryTests.OnlyTheTwoGitHubClientsUseTheNetwork` allows exactly those two new network files.
+
 # One-command release script (2026-12-04)
 
 `FR-UPD-04`, `FR-UPD-15`, `TM-19`, ADR-032 revision 2 §12; [usage](../release/RELEASING.md).
