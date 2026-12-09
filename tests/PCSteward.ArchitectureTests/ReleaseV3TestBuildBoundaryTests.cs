@@ -47,6 +47,11 @@ public sealed class ReleaseV3TestBuildBoundaryTests
         Assert.AreEqual(1, Regex.Count(script, @"'pr', 'merge'"));
         Assert.IsFalse(Regex.IsMatch(Code(script), @"'(pull|checkout|switch|reset|stash|clean)'"), "the owner's clone is never changed");
         StringAssert.Contains(script, "if ($candidates.Count -ne 1) {");
+        // Codex security review on PR #196: only a pull request the owner names, opened by the owner, never from a fork.
+        StringAssert.Contains(script, "if (!$PullRequest) { throw");
+        StringAssert.Contains(script, "[int]$_.number -eq $PullRequest -and $_.isCrossRepository -eq $false -and [string]$_.author.login -ceq $owner");
+        StringAssert.Contains(script, "$owner = 'DanDG923'");
+        Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("if (!$PullRequest) { throw", StringComparison.Ordinal));
         StringAssert.Contains(script, "@('pr', 'merge', $prNumber, '--repo', $repository, '--merge', '--match-head-commit', $prHead)");
         StringAssert.Contains(script, "'pr', 'list', '--repo', $repository, '--base', $testBranch, '--state', 'open'");
         Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("if ($CheckOnly) {", StringComparison.Ordinal));

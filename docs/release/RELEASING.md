@@ -53,9 +53,9 @@ Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): the settings fixes run o
 git fetch -q origin v3/ce-plus; git show origin/v3/ce-plus:scripts/Start-PCStewardV3TestBuild.ps1 | Set-Content -Encoding Ascii $env:TEMP\v3-test-build.ps1; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\v3-test-build.ps1
 ```
 
-(Until PR #196 is merged into `v3/ce-plus`, use `claude/project-thread-wf58y4` in place of `v3/ce-plus` in both places.) This takes the script from GitHub without pulling: your folder's branch and files stay as they are, and the script works in separate checkouts. The only thing to do by hand is the YubiKey PIN and a touch per signature.
+This takes the script from GitHub without pulling: your folder's branch and files stay as they are, and the script works in separate checkouts. The only thing to do by hand is the YubiKey PIN and a touch per signature.
 
-If `v3/ce-plus` can't build test MSIs yet, it finds the one open pull request into `v3/ce-plus` that lets it (`-PullRequest 196` names it), waits for its checks and merges exactly the commit it checked, into `v3/ce-plus` only. Then it starts the payload build on `v3/ce-plus` (or reuses a green one at the same commit), waits, downloads the payload and checks its SHA-256, and runs that commit's own `New-PCStewardRelease.ps1` from a separate checkout. It prints where the signed MSI is. `-CheckOnly` reports what it would do and changes nothing. It never publishes, pushes, tags, pulls or deletes anything.
+If `v3/ce-plus` can't build test MSIs yet, it needs `-PullRequest <number>` naming your pull request that lets it. It merges only a pull request you opened from a branch of this repository (never a fork, since the repository is public), waits for its checks and merges exactly the commit it checked, into `v3/ce-plus` only. `v3/ce-plus` can build test MSIs since #196, so `-PullRequest` is no longer needed. Then it starts the payload build on `v3/ce-plus` (or reuses a green one at the same commit), waits, downloads the payload and checks its SHA-256, and runs that commit's own `New-PCStewardRelease.ps1` from a separate checkout. It prints where the signed MSI is. `-CheckOnly` reports what it would do and changes nothing. It never publishes, pushes, tags, pulls or deletes anything.
 
 The same steps by hand:
 
