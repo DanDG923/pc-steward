@@ -81,6 +81,12 @@ internal static class Program
             {
                 UpdateIntelligenceSummary updates = await workflow.RefreshUpdateIntelligenceAsync(true, cancellationToken).ConfigureAwait(false);
                 findings = ScheduledCheckFindings.From(updates);
+                // FR-CE-04 (V3): the 14-day Cyber Essentials clock, from the first-seen dates this check just saved. A clock that
+                // can't be read never fails the check.
+                IReadOnlyList<CeOutstandingUpdate>? clock = null;
+                try { clock = await database.GetCeOutstandingUpdatesAsync(cancellationToken).ConfigureAwait(false); }
+                catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException) { }
+                findings = findings.WithPatchClock(clock, DateTimeOffset.UtcNow);
             }
 
             ScheduledCheckStatus previous = await database.GetScheduledCheckStatusAsync(cancellationToken).ConfigureAwait(false);

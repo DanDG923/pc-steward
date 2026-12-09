@@ -13,7 +13,7 @@ namespace PCSteward.ArchitectureTests;
 public sealed class ElevatedRuntimeEnvironmentBoundaryTests
 {
     private const string GuardFile = "ElevatedRuntimeEnvironmentGuard.cs";
-    private static readonly string[] Users = ["ReviewedHelperProbeTransport.cs", "ReviewedHelperProtocol2Transport.cs", "SelfUpdateDesktopTransport.cs", "WindowsElevatedHelperTransport.cs"];
+    private static readonly string[] Users = ["CeSettingsFixDesktopTransport.cs", "ReviewedHelperProbeTransport.cs", "ReviewedHelperProtocol2Transport.cs", "SelfUpdateDesktopTransport.cs", "WindowsElevatedHelperTransport.cs"];
 
     [TestMethod]
     public void EveryRunasLaunchIsGuardedBeforeProcessStart()
@@ -33,7 +33,7 @@ public sealed class ElevatedRuntimeEnvironmentBoundaryTests
                 StringAssert.Contains(between, "ElevatedRuntimeEnvironmentGuard.PermitsElevatedLaunch()", $"{path}: unguarded runas launch");
             }
         }
-        Assert.AreEqual(3, launches, "the protocol-2, probe and self-update launchers (D4b stage 3 retired the protocol-1 launcher)");
+        Assert.AreEqual(4, launches, "the protocol-2, probe, self-update and Cyber Essentials settings fix launchers (D4b stage 3 retired the protocol-1 launcher)");
     }
 
     [TestMethod]
@@ -102,7 +102,7 @@ public sealed class ElevatedRuntimeEnvironmentBoundaryTests
             Assert.IsFalse(code.Contains(token, StringComparison.Ordinal), $"the guard uses {token}");
         Assert.AreEqual(2, Regex.Count(code, @"OpenSubKey\([^)]*writable: false\)"), "two read-only opens");
         Assert.AreEqual(Regex.Count(code, @"OpenSubKey\("), Regex.Count(code, @"OpenSubKey\([^)]*writable: false\)"), "every open is read-only");
-        // The guard is used only by the three launchers and the helper entry point.
+        // The guard is used only by the four launchers and the helper entry point.
         string src = Path.Combine(CompiledIlScanner.FindRepositoryRoot(), "src");
         string[] users = [.. Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj") && Path.GetFileName(path) != GuardFile)

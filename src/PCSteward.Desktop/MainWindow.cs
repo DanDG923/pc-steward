@@ -158,8 +158,13 @@ public sealed partial class MainWindow : Window
         public UpdateBatchStop Stop { get; } = new();
     }
 
-    public MainWindow(InventoryWorkflow workflow, InventoryExperienceViewModel viewModel, DownloadedArtifactCache downloads, ReviewedUpdateExecutionWorkflow updates, IScheduledCheckSettingsStore scheduleSettingsStore, ScheduledCheckRegistrationService scheduleRegistration, IReviewedUpdateHistoryReader reviewedHistory, IActivityHistoryReader activityHistory, Func<ReviewedRouteSplitTokenState> probeReviewedRouteSplitToken, ChocolateyClientReleaseCatalogFacts chocolateyClientReleases, Func<CancellationToken, Task<ChocolateyInstalledClientVerification>> checkInstalledChocolateyClient, Func<ChocolateyClientUpdateReviewSession> createChocolateyClientUpdateSession, Func<ChocolateyPackageUpdateReviewSession> createChocolateyPackageUpdateSession, DiagnosticsServices diagnostics, bool showPostResetOnboarding = false, Func<FactoryResetResult>? acknowledgeResetOnboarding = null, AdvisoryAiSetupService? advisoryAiSetup = null, AdvisoryAiExplainService? advisoryAiExplain = null)
+    public MainWindow(InventoryWorkflow workflow, InventoryExperienceViewModel viewModel, DownloadedArtifactCache downloads, ReviewedUpdateExecutionWorkflow updates, IScheduledCheckSettingsStore scheduleSettingsStore, ScheduledCheckRegistrationService scheduleRegistration, IReviewedUpdateHistoryReader reviewedHistory, IActivityHistoryReader activityHistory, Func<ReviewedRouteSplitTokenState> probeReviewedRouteSplitToken, ChocolateyClientReleaseCatalogFacts chocolateyClientReleases, Func<CancellationToken, Task<ChocolateyInstalledClientVerification>> checkInstalledChocolateyClient, Func<ChocolateyClientUpdateReviewSession> createChocolateyClientUpdateSession, Func<ChocolateyPackageUpdateReviewSession> createChocolateyPackageUpdateSession, DiagnosticsServices diagnostics, bool showPostResetOnboarding = false, Func<FactoryResetResult>? acknowledgeResetOnboarding = null, AdvisoryAiSetupService? advisoryAiSetup = null, AdvisoryAiExplainService? advisoryAiExplain = null, ICeDeviceFactsSource? ceDeviceFacts = null, Func<CancellationToken, Task<IReadOnlyList<PCSteward.Domain.CeOutstandingUpdate>>>? ceUpdateClock = null, ICeSettingsFixer? ceSettingsFixer = null, ICeAppCoverageSource? ceAppCoverage = null, ICeFixRecordStore? ceFixRecords = null)
     {
+        this.ceDeviceFacts = ceDeviceFacts;
+        this.ceAppCoverage = ceAppCoverage;
+        this.ceFixRecords = ceFixRecords;
+        this.ceUpdateClock = ceUpdateClock;
+        this.ceSettingsFixer = ceSettingsFixer;
         this.advisoryAiSetup = advisoryAiSetup;
         this.advisoryAiExplain = advisoryAiExplain;
         this.workflow = workflow; this.viewModel = viewModel; this.downloads = downloads; this.updates = updates; this.scheduleSettingsStore = scheduleSettingsStore; this.scheduleRegistration = scheduleRegistration; this.acknowledgeResetOnboarding = acknowledgeResetOnboarding;
@@ -293,6 +298,7 @@ public sealed partial class MainWindow : Window
         ShellPage.Onboarding => BuildOnboardingPage(),
         ShellPage.UpdateJob => BuildUpdateJobPage(),
         ShellPage.Diagnostics => BuildDiagnosticsPage(),
+        ShellPage.CyberEssentials => BuildCyberEssentialsPage(),
         _ => BuildHomePage()
     };
 

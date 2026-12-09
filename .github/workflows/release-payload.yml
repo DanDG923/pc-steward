@@ -23,13 +23,16 @@ jobs:
       # ReleaseRunEvidence; this step fails it instead, and the app accepts only a successful run. phase/4-beta is the only
       # release branch: main does not exist, so it is not trusted until it does and its ruleset restricts creation (Mythos
       # whole-app review MY-02).
+      # Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): this branch's copy also builds from v3/ce-plus, so the owner can
+      # sign a test MSI for the settings-fix VM run. Publish-PCStewardRelease.ps1, publish-release.yml and the app's
+      # ReleaseRunEvidence still accept phase/4-beta only, so a v3/ce-plus build can be signed but never published or offered.
       - name: Refuse anything but the release branch
         shell: pwsh
         env:
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
-          if ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta') { throw "Release payloads are built from phase/4-beta only, not $($env:REF_TYPE) $($env:REF)." }
+          if ($env:REF_TYPE -cne 'branch' -or ($env:REF -cne 'refs/heads/phase/4-beta' -and $env:REF -cne 'refs/heads/v3/ce-plus')) { throw "Release payloads are built from phase/4-beta (or, for signed VM test builds, v3/ce-plus) only, not $($env:REF_TYPE) $($env:REF)." }
       # Actions pinned to full commits (tag at pinning time in the comment): a moved tag cannot change the payload.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

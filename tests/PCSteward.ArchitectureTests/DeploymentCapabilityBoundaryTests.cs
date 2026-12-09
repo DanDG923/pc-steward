@@ -18,7 +18,7 @@ public sealed class DeploymentCapabilityBoundaryTests
          // ADR-034 §3–§4: the release manifest policy and the compiled pins are Execution-only too.
          "ReleaseManifestPolicy", "ReleaseCapabilityInputs", "ReleaseManifest", "ReleaseManifestFile", "ReleaseSigningPins"];
     private static readonly string[] BindingReferencingFiles =
-        ["HeldHelperBinding.cs", "IHelperProtocolCapability.cs", "OwnerOnlyDeploymentCapabilityReader.cs", "ReviewedHelperProbeTransport.cs",
+        ["CeSettingsFixDesktopTransport.cs", "HeldHelperBinding.cs", "IHelperProtocolCapability.cs", "OwnerOnlyDeploymentCapabilityReader.cs", "ReviewedHelperProbeTransport.cs",
          "ReviewedHelperProtocol2Transport.cs", "SelfUpdateDesktopTransport.cs"];
     private static readonly string[] ReaderSources =
         ["OwnerOnlyDeploymentCapabilityReader.cs", "HeldHelperBinding.cs", "DeploymentFileAccess.cs"];
@@ -110,8 +110,10 @@ public sealed class DeploymentCapabilityBoundaryTests
             else if (path.EndsWith(Path.Combine("PCSteward.Execution", "HelperDeploymentCapabilityCheck.cs"), StringComparison.Ordinal)) { }
             // ADR-032 revision 2 §6 and §8: the desktop's self-update launch holds the installed release, and the reopened desktop
             // checks it; each constructs the parameterless (Desktop-role) reader once.
+            // ADR-037: the Cyber Essentials settings fix launch holds the installed release the same way.
             else if (path.EndsWith(Path.Combine("PCSteward.Execution", "SelfUpdateDesktopTransport.cs"), StringComparison.Ordinal) ||
-                     path.EndsWith(Path.Combine("PCSteward.Execution", "SelfUpdateDesktopFiles.cs"), StringComparison.Ordinal))
+                     path.EndsWith(Path.Combine("PCSteward.Execution", "SelfUpdateDesktopFiles.cs"), StringComparison.Ordinal) ||
+                     path.EndsWith(Path.Combine("PCSteward.Execution", "CeSettingsFixDesktopTransport.cs"), StringComparison.Ordinal))
             {
                 Assert.AreEqual(1, constructions, $"{path} constructs the Desktop-role reader once");
                 Assert.AreEqual(1, Regex.Count(File.ReadAllText(path), @"new\s+OwnerOnlyDeploymentCapabilityReader\(\)"), "only the parameterless reader");
@@ -179,8 +181,14 @@ public sealed class DeploymentCapabilityBoundaryTests
         Assert.IsTrue(probeRelease > 0 && probeRun > probeRelease && probeKeepAlive > probeRun, "release registered before the session; reference outlives it");
         Assert.IsTrue(Regex.IsMatch(probe, @"finally\s*\{\s*owned\.SealTransport\(\);\s*\}"), "the probe session seals the transport in a finally block");
 
-        // ADR-032 revision 2 §6: the desktop's self-update launch keeps the same lifetime for the installed release's binding set.
-        string self = File.ReadAllText(Path.Combine(execution, "SelfUpdateDesktopTransport.cs"));
+        // ADR-032 revision 2 §6: the desktop's self-update launch keeps the same lifetime for the installed release's binding set;
+        // ADR-037: so does the Cyber Essentials settings fix launch.
+        foreach (string launch in new[] { "SelfUpdateDesktopTransport.cs", "CeSettingsFixDesktopTransport.cs" })
+            AssertInstalledReleaseLaunchLifetime(File.ReadAllText(Path.Combine(execution, launch)));
+    }
+
+    private static void AssertInstalledReleaseLaunchLifetime(string self)
+    {
         Assert.AreEqual(2, Regex.Count(self, @"\.Dispose\(\)"), "the self-update launch's only two release points");
         Assert.IsTrue(Regex.IsMatch(self, @"private static void ReleaseWithoutHelper\(HeldHelperBinding binding\) => binding\.Dispose\(\);"));
         Assert.IsTrue(Regex.IsMatch(self,

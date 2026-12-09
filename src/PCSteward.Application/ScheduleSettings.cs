@@ -38,8 +38,18 @@ public sealed record ScheduledCheckStatus(DateTimeOffset? LastCompletedAt, strin
 /// Updates that are ready count as attention, alongside matches that need review and apps whose source gave no result, and
 /// the notification says how many of each. It carries no update authority.
 /// </summary>
-public sealed record ScheduledCheckFindings(int ReadyUpdates, int NeedReview, int Unavailable)
+public sealed record ScheduledCheckFindings(int ReadyUpdates, int NeedReview, int Unavailable, int PatchOverdue = 0, int PatchDueSoon = 0)
 {
+    /// <summary>
+    /// FR-CE-04 (V3): adds the 14-day Cyber Essentials clock: updates past the limit and updates within its last three days. A
+    /// clock that can't be read adds nothing.
+    /// </summary>
+    public ScheduledCheckFindings WithPatchClock(IReadOnlyList<CeOutstandingUpdate>? waiting, DateTimeOffset nowUtc) => waiting is null ? this : this with
+    {
+        PatchOverdue = waiting.Count(update => CePatchClock.State(update, nowUtc) == CePatchState.Overdue),
+        PatchDueSoon = waiting.Count(update => CePatchClock.State(update, nowUtc) == CePatchState.DueSoon)
+    };
+
     public static ScheduledCheckFindings None { get; } = new(0, 0, 0);
 
     public static ScheduledCheckFindings From(UpdateIntelligenceSummary summary)
@@ -58,10 +68,10 @@ public sealed record ScheduledCheckFindings(int ReadyUpdates, int NeedReview, in
             summary.Items.Count(item => item.Status == UpdateIntelligenceStatus.FailedUnavailable));
     }
 
-    public bool AttentionRequired => ReadyUpdates > 0 || NeedReview > 0 || Unavailable > 0;
+    public bool AttentionRequired => ReadyUpdates > 0 || NeedReview > 0 || Unavailable > 0 || PatchOverdue > 0 || PatchDueSoon > 0;
 
     /// <summary>The saved result of a check whose scan succeeded.</summary>
-    public string Result => NeedReview > 0 || Unavailable > 0 ? "Attention required" : ReadyUpdates > 0 ? "Updates ready" : "Completed";
+    public string Result => NeedReview > 0 || Unavailable > 0 || PatchOverdue > 0 ? "Attention required" : ReadyUpdates > 0 || PatchDueSoon > 0 ? "Updates ready" : "Completed";
 
     /// <summary>The notification's one line, with the counts; empty when nothing needs attention.</summary>
     public string NotificationText => string.Join(" ", new[]
@@ -69,6 +79,8 @@ public sealed record ScheduledCheckFindings(int ReadyUpdates, int NeedReview, in
         ReadyUpdates == 0 ? null : ReadyUpdates == 1 ? "1 update is ready." : $"{ReadyUpdates} updates are ready.",
         NeedReview == 0 ? null : NeedReview == 1 ? "1 app needs review." : $"{NeedReview} apps need review.",
         Unavailable == 0 ? null : Unavailable == 1 ? "1 app couldn't be checked." : $"{Unavailable} apps couldn't be checked.",
+        PatchOverdue == 0 ? null : PatchOverdue == 1 ? "1 update is past the 14-day Cyber Essentials limit." : $"{PatchOverdue} updates are past the 14-day Cyber Essentials limit.",
+        PatchDueSoon == 0 ? null : PatchDueSoon == 1 ? "1 update reaches the 14-day limit within 3 days." : $"{PatchDueSoon} updates reach the 14-day limit within 3 days.",
     }.Where(part => part is not null));
 }
 

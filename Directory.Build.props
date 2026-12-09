@@ -12,7 +12,9 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <LangVersion>latest</LangVersion>
     <VersionPrefix>0.1.22</VersionPrefix>
-    <VersionSuffix>private-beta</VersionSuffix>
+    <!-- V3 (v3/ce-plus) only: test builds of this branch say so in their version, so a signed VM test MSI can't pass for a
+         release (owner decision 2026-12-09, ADR-037 amendment 1 item 4). Set back to private-beta when V3 joins phase/4-beta. -->
+    <VersionSuffix>ce-plus-test</VersionSuffix>
   </PropertyGroup>
   <!--
     Task 71 (ADR-029): the one-request AI test build, with the Task 69 candidate reviewed and paid requests in first-live-test

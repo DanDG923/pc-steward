@@ -42,3 +42,27 @@ It never deletes a release, tag or branch. A draft at the wrong commit, or a lef
 Each attempt signs into its own new `release-<version>-<time>` folder under `%LOCALAPPDATA%\PCSteward-Release`, or under `-WorkRoot` if you give one. So running the same command again never meets a folder left by a failed attempt. The signed files stay there, and so does the checkout of a failed attempt.
 
 After a successful attempt the script removes its temporary checkouts. OneDrive marks the folders of git's record of a checkout (under `.git\worktrees`) read-only, and git cannot delete those, so the script clears that flag on the record's folders and lets `git worktree prune` finish. If anything is still left, it only warns: the release is already published.
+
+## A signed test build from `v3/ce-plus` (VM tests only)
+
+Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): the settings fixes run only from the installed, signed PC Steward, so the VM run needs a signed MSI of the V3 branch. On `v3/ce-plus` only, `release-payload.yml` and `New-PCStewardRelease.ps1` also accept that branch. Its version ends in `-ce-plus-test`. Publishing still accepts `phase/4-beta` only (`Publish-PCStewardRelease.ps1`, `publish-release.yml`, and the app's own release check), so such a build can be signed but never published or offered as an update.
+
+**One command.** In Windows PowerShell 5.1 (not elevated), in your pc-steward folder, with gh signed in and the YubiKey to hand, paste:
+
+```powershell
+git fetch -q origin v3/ce-plus; git show origin/v3/ce-plus:scripts/Start-PCStewardV3TestBuild.ps1 | Set-Content -Encoding Ascii $env:TEMP\v3-test-build.ps1; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\v3-test-build.ps1
+```
+
+(Until PR #196 is merged into `v3/ce-plus`, use `claude/project-thread-wf58y4` in place of `v3/ce-plus` in both places.) This takes the script from GitHub without pulling: your folder's branch and files stay as they are, and the script works in separate checkouts. The only thing to do by hand is the YubiKey PIN and a touch per signature.
+
+If `v3/ce-plus` can't build test MSIs yet, it finds the one open pull request into `v3/ce-plus` that lets it (`-PullRequest 196` names it), waits for its checks and merges exactly the commit it checked, into `v3/ce-plus` only. Then it starts the payload build on `v3/ce-plus` (or reuses a green one at the same commit), waits, downloads the payload and checks its SHA-256, and runs that commit's own `New-PCStewardRelease.ps1` from a separate checkout. It prints where the signed MSI is. `-CheckOnly` reports what it would do and changes nothing. It never publishes, pushes, tags, pulls or deletes anything.
+
+The same steps by hand:
+
+1. On GitHub, open **Actions > Release payload > Run workflow** and choose branch `v3/ce-plus`. Wait for it to finish green. Download its `pc-steward-release-payload` artefact and note the run number in the run's address.
+2. In Windows PowerShell 5.1, not elevated, in a clone checked out at exactly that run's commit (`git checkout <commit>`):
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\New-PCStewardRelease.ps1 -PayloadZip <downloaded zip> -RunId <run number> -OutputRoot <a new folder>
+   ```
+   It checks the run and the payload, then asks for the YubiKey PIN and a touch per signature. It prints `PASS: signed PC Steward 0.1.22-ce-plus-test MSI at …`. Nothing is uploaded.
+3. Don't run `Start-PCStewardRelease.ps1` or `Publish-PCStewardRelease.ps1` for it. Copy the MSI into the test VM only, and install it there (`msiexec /i <msi>`, or double-click it). Don't install it on a PC you use.
