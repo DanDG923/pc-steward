@@ -80,6 +80,9 @@ public static class CePatchClock
     /// <summary>An update with this little time or less left is due soon.</summary>
     public static readonly TimeSpan DueSoonWithin = TimeSpan.FromDays(3);
 
+    /// <summary>FR-CE-04b: "no app updates waiting" counts only when the update sources checked within this long.</summary>
+    public static readonly TimeSpan CheckFreshFor = TimeSpan.FromDays(3);
+
     public static DateTimeOffset Deadline(CeOutstandingUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);

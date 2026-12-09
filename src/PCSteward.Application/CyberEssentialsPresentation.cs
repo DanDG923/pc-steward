@@ -200,6 +200,8 @@ public static class CeReadinessPresenter
             CeReason.AppUpdatesAgeUnknown => $"Waiting, and the update source gives no release date, so PC Steward can't tell whether 14 days have passed: {List(s)}. Confirm: age unknown.",
             CeReason.AppsWithoutUpdateSource => $"No app updates waiting that PC Steward can see, but it can't tell whether {Count(s.Count, "app is", "apps are")} up to date, because no update source knows them or their source couldn't be checked: {List(s)}.",
             CeReason.OtherAccountsAppsNotRead => $"No app updates waiting that PC Steward can see, but it couldn't read the apps installed only for {Count(s.Count, "other account", "other accounts")} on this PC: {List(s)}. Windows lets only that account, or an administrator, read them.",
+            CeReason.AppUpdateCheckStale when s.Count == 0 => "No app updates were waiting at PC Steward's last check, but it can't tell when that check was, so an update released since may be missing.",
+            CeReason.AppUpdateCheckStale => $"No app updates were waiting when PC Steward last checked, on {DateText(First())}. That's more than 3 days ago, so an update released since may be missing.",
             CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet, no update source could be reached, or update checks are off.",
             CeReason.UnsupportedSoftwareFound => $"These no longer get security updates from their makers: {List(s)}.",
             CeReason.NoKnownUnsupportedSoftware => $"None of the {First()} products on PC Steward's end-of-support list is installed.",
@@ -238,6 +240,7 @@ public static class CeReadinessPresenter
             CeCheckId.WindowsUpdatesInstalled when result.Reason == CeReason.WindowsUpdatePolicyLimits => "Ask whoever manages this PC's updates which updates are approved, or check in Settings > Windows Update that nothing is waiting. If the PC is yours alone, remove the deferral.",
             CeCheckId.WindowsUpdatesInstalled => "Open Settings > Windows Update, choose Check for updates, and install everything it offers, including updates you hid. Then check again.",
             CeCheckId.WindowsAutomaticUpdates => "Open Settings > Windows Update and resume updates. If a policy turns them off, ask whoever manages this PC.",
+            CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdateCheckStale => "Check for updates on the Updates page, then check again here. Turning on scheduled checks keeps this up to date.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppUpdatesNotChecked => "Turn on update checks and check for updates on the Updates page.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.AppsWithoutUpdateSource => "For each app, check it's on its maker's latest version (most have a \"Check for updates\" option), or uninstall it if you don't use it. Delete a portable program you don't use. Then you've confirmed this.",
             CeCheckId.AppUpdatesInstalled when result.Reason == CeReason.OtherAccountsAppsNotRead => "Sign in as each account and run this check there, or remove any account nobody uses in Settings > Accounts > Other users. Then you've confirmed this.",
@@ -304,6 +307,19 @@ public static class CeReadinessPresenter
     /// has given a result, now or saved from an earlier check. When every source failed, or none has been checked, the
     /// app-update check is "not checked", never a pass on no evidence.
     /// </summary>
+    /// <summary>
+    /// FR-CE-04b: when the update sources last checked successfully, for the 3-day freshness rule: the oldest last successful
+    /// check among the sources with a result (live or saved), since each source's apps are only as current as its check. Null when
+    /// no source has one.
+    /// </summary>
+    public static DateTimeOffset? UpdateSourcesCheckedAt(IEnumerable<SourceSnapshot> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        DateTimeOffset[] times = [.. sources.Where(source => source.State is SourceSnapshotState.Live or SourceSnapshotState.Cached && source.LastSuccessAt is not null)
+            .Select(source => source.LastSuccessAt!.Value)];
+        return times.Length == 0 ? null : times.Min();
+    }
+
     public static bool AnyUpdateSourceChecked(IEnumerable<SourceSnapshot> sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
