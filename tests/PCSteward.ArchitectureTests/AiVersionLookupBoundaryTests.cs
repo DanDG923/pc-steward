@@ -58,6 +58,8 @@ public sealed class AiVersionLookupBoundaryTests
             Path.Combine(src, "PCSteward.Persistence.Sqlite", "SqliteAiVersionLookup.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "VersionPageFetcher.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs"),
+            // FR-AIV-06 (ADR-029): the ledgered client, which reserves, reads the key, claims, sends once and settles.
+            Path.Combine(src, "PCSteward.Application", "AiVersionPaidRequests.cs"),
             // FR-AIV-10: the evidence report shows findings as notes under the apps to confirm; it acts on nothing.
             Path.Combine(src, "PCSteward.Application", "CyberEssentialsEvidenceReport.cs"),
         ];
@@ -65,7 +67,7 @@ public sealed class AiVersionLookupBoundaryTests
             .Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                            !path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
         {
-            bool names = Regex.IsMatch(File.ReadAllText(file), @"\b(AiVersionFinding|IAiVersionPageFetcher|IAiVersionModelClient|AiVersionLookupWorkflow)\b");
+            bool names = Regex.IsMatch(File.ReadAllText(file), @"\b(AiVersionFinding|IAiVersionPageFetcher|IAiVersionModelClient|IAiVersionTransport|AiVersionLookupWorkflow)\b");
             Assert.AreEqual(allowed.Contains(file, StringComparer.Ordinal), names, file);
         }
 
@@ -76,6 +78,26 @@ public sealed class AiVersionLookupBoundaryTests
             foreach (string forbidden in ForbiddenInStore)
                 Assert.IsFalse(text.Contains(forbidden, StringComparison.Ordinal), $"{store}: {forbidden}");
         }
+    }
+
+    [TestMethod]
+    [Description("FR-AIV-06 (ADR-029): each lookup is reserved before the key is read, claimed before it is sent, and settled after; the transport never reads a key or touches the ledger.")]
+    public void EachLookupIsReservedClaimedAndSettledInOrder()
+    {
+        string client = Source("PCSteward.Application", "AiVersionPaidRequests.cs");
+        string[] order = ["ledger.ReserveAsync(", "credentials.ReadForDispatchAsync(", "ledger.ClaimDispatchAsync(", "transport.SendOnceAsync(", "ledger.SettleAsync("];
+        int at = -1;
+        foreach (string step in order)
+        {
+            int next = client.IndexOf(step, StringComparison.Ordinal);
+            Assert.IsGreaterThan(at, next, step);
+            at = next;
+        }
+        Assert.AreEqual(1, Regex.Count(client, Regex.Escape("transport.SendOnceAsync(")), "one send, no retry");
+
+        string transport = Source("PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs");
+        foreach (string forbidden in new[] { "IAdvisoryAiCredentialStore", "ReadForDispatchAsync", "IAdvisoryAiLedger", "ReserveAsync", "SettleAsync" })
+            Assert.IsFalse(transport.Contains(forbidden, StringComparison.Ordinal), forbidden);
     }
 
     private static readonly string[] ForbiddenInStore =

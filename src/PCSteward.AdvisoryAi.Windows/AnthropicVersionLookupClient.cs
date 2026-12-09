@@ -8,52 +8,48 @@ namespace PCSteward.AdvisoryAi.Windows;
 
 /// <summary>
 /// FR-AIV-06/08 (ADR-038 rules 13 and 18; ADR-028 addendum A3): sends one approved lookup request to Anthropic's one route, exactly its
-/// approved bytes, once. Plain <see cref="HttpClient"/> is used rather than an SDK so that the bytes the owner approved are the bytes
-/// sent (ADR-038 asks the owner to accept this in place of ADR-028's "official SDK" route for this provider).
+/// approved bytes, once, with the key <see cref="AiVersionLedgeredModelClient"/> read after reserving and before claiming. Plain
+/// <see cref="HttpClient"/> is used rather than an SDK so that the bytes the owner approved are the bytes sent (ADR-038 asks the owner
+/// to accept this in place of ADR-028's "official SDK" route for this provider).
 /// <list type="bullet">
 /// <item>Nothing is sent while paid requests are disabled, which they are in every build until ADR-038 is accepted and a model reviewed.</item>
-/// <item>Only a reviewed Anthropic model's request is sent; the key is read only then and only from the exact Anthropic credential.</item>
+/// <item>Only a reviewed Anthropic model's request is sent.</item>
 /// <item>Headers are the closed profile: <c>Authorization: Bearer</c>, <c>anthropic-version</c>, content type, accept and a fixed user agent.</item>
 /// <item>No redirect is followed, no retry is made, the system proxy and TLS validation apply, 10 seconds to connect, 45 overall.</item>
-/// <item>The response is read up to the admitted size and then strictly by <see cref="AnthropicMessagesReader"/>.</item>
+/// <item>The response is read up to the admitted size and returned as bytes; the ledgered client reads it strictly and settles.</item>
 /// </list>
-/// Not yet here (next step, with the run screen): the ADR-029 ledger reservation and settlement around each request.
 /// </summary>
-public sealed class AnthropicVersionLookupClient : IAiVersionModelClient
+public sealed class AnthropicVersionLookupClient : IAiVersionTransport
 {
-    private readonly IAdvisoryAiCredentialStore credentials;
     private readonly AdvisoryAiPaidRequestMode mode;
     private readonly IReadOnlyList<AdvisoryAiModelProfile> reviewed;
     private readonly Func<HttpMessageHandler> createHandler;
     private readonly TimeSpan deadline;
 
-    public AnthropicVersionLookupClient(IAdvisoryAiCredentialStore credentials, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed)
-        : this(credentials, mode, reviewed, CreateNetworkHandler, AdvisoryAiResourcePolicy.OverallDeadline)
+    public AnthropicVersionLookupClient(AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed)
+        : this(mode, reviewed, CreateNetworkHandler, AdvisoryAiResourcePolicy.OverallDeadline)
     {
     }
 
-    internal AnthropicVersionLookupClient(IAdvisoryAiCredentialStore credentials, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed,
-        Func<HttpMessageHandler> createHandler, TimeSpan deadline)
+    internal AnthropicVersionLookupClient(AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed, Func<HttpMessageHandler> createHandler, TimeSpan deadline)
     {
-        this.credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
-        if (credentials.Provider != AdvisoryAiProviderId.Anthropic) throw new ArgumentException("The store must hold the Anthropic key.", nameof(credentials));
         this.mode = mode;
         this.reviewed = reviewed ?? throw new ArgumentNullException(nameof(reviewed));
         this.createHandler = createHandler ?? throw new ArgumentNullException(nameof(createHandler));
         this.deadline = deadline;
     }
 
-    public async Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken)
+    public AdvisoryAiProviderId Provider => AdvisoryAiProviderId.Anthropic;
+
+    public async Task<AdvisoryAiTransportResult> SendOnceAsync(AiVersionLookupRequest request, AdvisoryAiApiKey key, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(key);
         AdvisoryAiModelProfile model = request.Model;
         if (mode == AdvisoryAiPaidRequestMode.Disabled || model.Provider != AdvisoryAiProviderId.Anthropic || !reviewed.Contains(model) ||
-            cancellationToken.IsCancellationRequested) return AiVersionModelReply.Of(AiVersionModelOutcome.NotSent);
+            cancellationToken.IsCancellationRequested) return AdvisoryAiTransportResult.Of(AdvisoryAiTransportOutcome.NotSent);
 
-        using AdvisoryAiApiKey? key = await credentials.ReadForDispatchAsync(cancellationToken).ConfigureAwait(false);
-        if (key is null) return AiVersionModelReply.Of(AiVersionModelOutcome.NotSent);
-
-        long admitted = Math.Min(AdvisoryAiResourcePolicy.MaximumResponseBytes, model.ResponseBytes(request.Limits.MaximumInputTokens, request.Limits.MaximumOutputTokens));
+        long admitted = AiVersionLedgeredModelClient.AdmittedResponseBytes(request);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(deadline);
         using HttpClient http = new(createHandler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = admitted + 1 };
@@ -70,20 +66,22 @@ public sealed class AnthropicVersionLookupClient : IAiVersionModelClient
         try
         {
             using HttpResponseMessage response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            if ((int)response.StatusCode != 200) return AiVersionModelReply.Of(AiVersionModelOutcome.Failed);
-            if (response.Content.Headers.ContentLength > admitted) return AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer);
+            int status = (int)response.StatusCode;
+            if (status is >= 300 and <= 399) return new(AdvisoryAiTransportOutcome.Redirected, status, []);
+            if (response.Content.Headers.ContentLength > admitted) return new(AdvisoryAiTransportOutcome.ResponseTooLarge, status, []);
             ImmutableArray<byte>? received = await ReadBoundedAsync(response.Content, admitted, timeout.Token).ConfigureAwait(false);
-            if (received is null) return AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer);
-            AdvisoryAiResponse read = AnthropicMessagesReader.Read(received.Value.AsSpan(), model.ModelId, admitted, request.InputTokenUpperBound, request.Limits.MaximumOutputTokens);
-            long? outputTokens = read.UsageReliable ? read.Usage?.OutputTokens : null;
-            return read.Status == AdvisoryAiAnswerStatus.Completed && read.Text is not null
-                ? new(AiVersionModelOutcome.Answered, read.Text) { OutputTokens = outputTokens }
-                : AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer) with { OutputTokens = outputTokens };
+            return received is null
+                ? new(AdvisoryAiTransportOutcome.ResponseTooLarge, status, [])
+                : new(AdvisoryAiTransportOutcome.ResponseReceived, status, received.Value);
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return AiVersionModelReply.Of(AiVersionModelOutcome.Failed);
+            if (cancellationToken.IsCancellationRequested) return AdvisoryAiTransportResult.Of(AdvisoryAiTransportOutcome.Cancelled);
+            if (exception is OperationCanceledException) return AdvisoryAiTransportResult.Of(AdvisoryAiTransportOutcome.TimedOut);
+            // A failure to connect means nothing was sent; anything later may have reached the provider.
+            return AdvisoryAiTransportResult.Of(exception is HttpRequestException { InnerException: System.Net.Sockets.SocketException }
+                ? AdvisoryAiTransportOutcome.ConnectFailed
+                : AdvisoryAiTransportOutcome.Failed);
         }
     }
 

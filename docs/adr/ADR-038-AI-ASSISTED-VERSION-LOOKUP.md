@@ -82,7 +82,7 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 ### Approval, model and cost
 
 17. The owner sees one preview per run: a short line per app (name as sent, page host, number of excerpts, request size, worst case, and whether an installer query was dropped), each expandable to the exact request bytes, with the model and the run's worst case (outside review item 13). Approving the run approves those bytes only; any change needs a new preview. This amends ADR-028 consent items 4–5 from one approval per request to one approval per run of listed requests.
-18. The model is any profile in `AdvisoryAiModelProfiles.Reviewed`, through the ADR-028 provider registry, so it can be changed by reviewed entry. Each request is reserved and settled under ADR-029.
+18. The model is any profile in `AdvisoryAiModelProfiles.Reviewed`, through the ADR-028 provider registry, so it can be changed by reviewed entry. Each request is reserved and settled under ADR-029, by the same rules and the same monthly cap as an explanation: reserve, read the key, record the claim, send once, settle (`AiVersionLedgeredModelClient`).
 19. The owner sets a spending cap per run (default $2.00, at most 20 apps). The run's worst case is the sum of each request's ADR-029 reservation. Apps that would take the run over the cap are left out and listed as "not checked: over this run's cap". Defaults per request: 16,384 input tokens (the 8,192-token framing allowance included) and 1,024 output tokens (Claude's thinking counts as output). At Claude Opus 5.5's $4 / $20 per million tokens the worst case is about 9 cents an app; a typical lookup uses roughly 3,000 input and a few hundred output tokens, about 2 cents.
 
 ### Accuracy
