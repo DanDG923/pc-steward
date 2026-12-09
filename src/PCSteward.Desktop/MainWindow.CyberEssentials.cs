@@ -187,7 +187,7 @@ public sealed partial class MainWindow
             // FR-CE-10: other accounts' apps and portable programs join the list only once the main inventory exists.
             ceInstalledApps = inventory is null ? null : CePortablePrograms.Merge(inventory, extra);
             ceAppCoverageFacts = extra?.Coverage;
-            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, InstalledApps = ceInstalledApps, AppCoverage = ceAppCoverageFacts };
+            facts = facts with { OutstandingAppUpdates = ceOutstandingUpdates, AppUpdatesCheckedUtc = CeReadinessPresenter.UpdateSourcesCheckedAt(viewModel.Sources), InstalledApps = ceInstalledApps, AppCoverage = ceAppCoverageFacts };
             ceWindows = facts.Windows;
             ceWindowsPending = facts.WindowsPatches?.Pending;
             if (ceScanReport is { } imported) ceScan = CeScanReconciler.Reconcile(imported, ceOutstandingUpdates, ceInstalledApps, ceWindowsPending);

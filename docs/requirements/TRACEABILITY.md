@@ -1,3 +1,11 @@
+# V3: fresh evidence for "no app updates waiting" (2026-12-09)
+
+`FR-CE-04b`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests.NothingWaitingPassesOnlyAfterAnUpdateCheckWithinThreeDays` (3 days passes, a minute more is Review naming the date, an unknown time is Review, an overdue update still fails).
+- `CyberEssentialsPresentationTests.TheUpdateCheckTimeIsTheOldestSourceWithAResult` (oldest live or saved source; failed and unchecked sources don't count; the page sentence and fix).
+- `CyberEssentialsPresentationTests.AnEmptyClockCountsOnlyWhenASourceGaveAResult`, `AnAppWhoseSourceCouldNotBeCheckedIsConfirmNeverAPass` (PR #198).
+
 # V3: accuracy harness (2026-12-08)
 
 `FR-CE-11`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.

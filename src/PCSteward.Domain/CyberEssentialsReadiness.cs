@@ -117,7 +117,12 @@ public enum CeReason
     ProtectionOutOfDate,
     NoActiveProtection,
     SmartScreenOffByPolicy,
-    SmartScreenNotTurnedOff
+    SmartScreenNotTurnedOff,
+    /// <summary>
+    /// FR-CE-04b: nothing waiting, but the update sources weren't checked within 3 days, so "nothing waiting" may be out of date
+    /// (subjects: the oldest source's last successful check, or none when it isn't known).
+    /// </summary>
+    AppUpdateCheckStale
 }
 
 /// <summary>FR-CE-01: one check's result. <see cref="Subjects"/> names what it found (profiles, accounts, products, dates).</summary>
@@ -200,6 +205,11 @@ public sealed record CeDeviceFacts
     public CeWindowsPatchFacts? WindowsPatches { get; init; }
     /// <summary>FR-CE-04: app updates still waiting, with when each was first seen; null when update checks are off or haven't run.</summary>
     public IReadOnlyList<CeOutstandingUpdate>? OutstandingAppUpdates { get; init; }
+    /// <summary>
+    /// FR-CE-04b: when the update sources behind <see cref="OutstandingAppUpdates"/> last checked successfully: the oldest such
+    /// check among the sources with a result. Null when it isn't known.
+    /// </summary>
+    public DateTimeOffset? AppUpdatesCheckedUtc { get; init; }
     /// <summary>FR-CE-04: installed apps from the latest scan; null before the first scan.</summary>
     public IReadOnlyList<CeInstalledApp>? InstalledApps { get; init; }
     /// <summary>FR-CE-10: other accounts and folders searched for portable programs; null when they weren't looked at.</summary>
@@ -286,7 +296,7 @@ public static class CeReadinessRules
             WindowsSupported(facts.Windows, nowUtc),
             WindowsAutomaticUpdates(facts.WindowsUpdate, nowUtc),
             WindowsUpdatesInstalled(facts.WindowsPatches, facts.WindowsUpdate, nowUtc),
-            AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc, facts.AppCoverage),
+            AppUpdatesInstalled(facts.OutstandingAppUpdates, facts.InstalledApps, nowUtc, facts.AppCoverage, facts.AppUpdatesCheckedUtc),
             UnsupportedSoftwareRemoved(facts.InstalledApps, nowUtc),
             DailyAccountNotAdministrator(facts.UserAccess),
             UacOn(facts.UserAccess),
@@ -455,14 +465,19 @@ public static class CeReadinessRules
     /// <summary>
     /// FR-CE-04: any update waiting longer than 14 days since its release (or since PC Steward first saw it) fails (subjects: the apps, oldest first).
     /// Updates with no release date are Review, "age unknown" (subjects: the apps), never "within 14 days" (FR-CE-04a). Updates
-    /// still inside the window are Review (subjects: how many, and the fewest days left).
+    /// still inside the window are Review (subjects: how many, and the fewest days left). FR-CE-04b: "nothing waiting" passes only
+    /// when the update sources checked within 3 days, like Windows Update's own search (FR-CE-07); an older or unknown check is
+    /// Review, because an update released since then wouldn't be seen.
     /// </summary>
-    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc, CeAppCoverage? coverage = null)
+    internal static CeCheckResult AppUpdatesInstalled(IReadOnlyList<CeOutstandingUpdate>? waiting, IReadOnlyList<CeInstalledApp>? apps, DateTimeOffset nowUtc, CeAppCoverage? coverage = null,
+        DateTimeOffset? checkedUtc = null)
     {
         const CeCheckId id = CeCheckId.AppUpdatesInstalled;
         if (waiting is null) return Result(id, CeCheckOutcome.Unknown, CeReason.AppUpdatesNotChecked);
         if (waiting.Count == 0)
         {
+            if (checkedUtc is not { } checkedAt || nowUtc - checkedAt > CePatchClock.CheckFreshFor)
+                return Result(id, CeCheckOutcome.Review, CeReason.AppUpdateCheckStale, checkedUtc is { } last ? [Day(last)] : []);
             // Second review item 4: an app no update source knows could have an update waiting, so it is Confirm, never a pass.
             string[] untracked = AppsWithoutUpdateSource(apps);
             if (untracked.Length != 0) return Result(id, CeCheckOutcome.Review, CeReason.AppsWithoutUpdateSource, untracked);

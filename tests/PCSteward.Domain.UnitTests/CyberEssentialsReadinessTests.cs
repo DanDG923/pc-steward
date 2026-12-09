@@ -28,6 +28,7 @@ public sealed class CyberEssentialsReadinessTests
         Unlock = new(6, 8),
         WindowsPatches = FreshPatches(),
         OutstandingAppUpdates = [],
+        AppUpdatesCheckedUtc = Now.AddHours(-2),
         InstalledApps = [new("Microsoft Edge", "143.0.3650.66"), new("Microsoft Windows Desktop Runtime - 10.0.1 (x64)", "10.0.1")],
         UserAccess = new(false, 1, 5),
         Antimalware = [new("Microsoft Defender Antivirus", true, true)],
@@ -462,6 +463,24 @@ public sealed class CyberEssentialsReadinessTests
 
     /// <summary>A waiting update released the day it was first seen, so its age is known.</summary>
     private static CeOutstandingUpdate Update(string name, DateTimeOffset firstSeen) => new("winget", name + ".Id", name, "1.0", "2.0", firstSeen, DateOnly.FromDateTime(firstSeen.UtcDateTime));
+
+    [TestMethod]
+    [TestCategory("FR-CE-04b")]
+    public void NothingWaitingPassesOnlyAfterAnUpdateCheckWithinThreeDays()
+    {
+        // Saved results can be up to 30 days old; "nothing waiting" from then says nothing about updates released since.
+        Assert.AreEqual(CeCheckOutcome.Pass, Check(Ready with { AppUpdatesCheckedUtc = Now.AddDays(-3) }, CeCheckId.AppUpdatesInstalled).Outcome);
+        CeCheckResult stale = Check(Ready with { AppUpdatesCheckedUtc = Now.AddDays(-3).AddMinutes(-1) }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, stale.Outcome);
+        Assert.AreEqual(CeReason.AppUpdateCheckStale, stale.Reason);
+        Assert.AreEqual("2026-12-05", stale.Subjects.Single());
+        CeCheckResult unknown = Check(Ready with { AppUpdatesCheckedUtc = null }, CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeReason.AppUpdateCheckStale, unknown.Reason);
+        Assert.HasCount(0, unknown.Subjects);
+        // An overdue update still fails however old the check is.
+        CeOutstandingUpdate overdue = new("winget", "VideoLAN.VLC", "VLC media player", "3.0.20", "3.0.21", Now.AddDays(-20), DateOnly.FromDateTime(Now.UtcDateTime).AddDays(-20));
+        Assert.AreEqual(CeCheckOutcome.Fail, Check(Ready with { OutstandingAppUpdates = [overdue], AppUpdatesCheckedUtc = Now.AddDays(-10) }, CeCheckId.AppUpdatesInstalled).Outcome);
+    }
 
     private static CeCheckResult Check(CeDeviceFacts facts, CeCheckId id, DateTimeOffset? at = null) => Find(CeReadinessRules.Evaluate(facts, at ?? Now), id);
 
