@@ -41,11 +41,14 @@ $payloadWorkflow = 'release-payload.yml'
 $artifactName = 'pc-steward-release-payload'
 $testSuffix = 'ce-plus-test'
 # The clone: given, or the one this script is in, or the current folder; it must be this repository's clone.
+# Any usual form of this repository's address: https or ssh, with or without .git or a trailing slash, any letter case.
+$originPattern = '\A(https://(www\.)?github\.com/|git@github\.com:|ssh://git@github\.com/)DanDG923/pc-steward(\.git)?/?\z'
 function Test-PCStewardClone([string]$Path) {
     if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { return $false }
     $ErrorActionPreference = 'Continue'
-    $url = (& git -C $Path remote get-url origin 2>$null | Select-Object -First 1)
-    return $LASTEXITCODE -eq 0 -and [string]$url -cmatch '\Ahttps://github\.com/DanDG923/pc-steward(\.git)?\z'
+    # No Select-Object -First here: stopping the pipeline early stops git and spoils its exit code (Windows PowerShell 5.1).
+    $url = @(& git -C $Path remote get-url origin 2>$null)
+    return $url.Count -ge 1 -and ([string]$url[0]).Trim() -imatch $originPattern
 }
 if ($RepositoryRoot) { $repositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot) }
 elseif (Test-PCStewardClone (Split-Path -Parent $PSScriptRoot)) { $repositoryRoot = Split-Path -Parent $PSScriptRoot }
@@ -98,7 +101,7 @@ function Remove-PCStewardCheckout([string]$Path) {
 
 # Preflight: this repository and gh signed in.
 $origin = Invoke-PCStewardGit @('remote', 'get-url', 'origin')
-if ($origin -cnotmatch '\Ahttps://github\.com/DanDG923/pc-steward(\.git)?\z') { throw "origin is $origin, not https://github.com/$repository." }
+if ($origin -inotmatch $originPattern) { throw "origin is $origin, not https://github.com/$repository." }
 $null = Invoke-PCStewardGh @('auth', 'status')
 
 # Where things stand.

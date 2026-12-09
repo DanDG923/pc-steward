@@ -20,7 +20,8 @@ public sealed class ReleaseV3TestBuildBoundaryTests
         StringAssert.Contains(script, "throw 'Run this script from a normal (not elevated) PowerShell window.'");
         StringAssert.Contains(script, "$testBranch = 'v3/ce-plus'");
         Assert.IsFalse(Regex.IsMatch(Code(script), @"phase/4-beta|'main'|refs/heads/main"), "the test build never touches a release branch");
-        StringAssert.Contains(script, "if ($origin -cnotmatch '\\Ahttps://github\\.com/DanDG923/pc-steward(\\.git)?\\z')");
+        StringAssert.Contains(script, "$originPattern = '\\A(https://(www\\.)?github\\.com/|git@github\\.com:|ssh://git@github\\.com/)DanDG923/pc-steward(\\.git)?/?\\z'");
+        StringAssert.Contains(script, "if ($origin -inotmatch $originPattern)");
         Assert.IsFalse(Regex.IsMatch(script, @"[^\x00-\x7F]"), "Windows PowerShell 5.1 reads a script without a BOM as ANSI");
     }
 
