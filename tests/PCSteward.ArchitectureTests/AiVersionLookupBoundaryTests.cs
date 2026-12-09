@@ -58,6 +58,8 @@ public sealed class AiVersionLookupBoundaryTests
             Path.Combine(src, "PCSteward.Persistence.Sqlite", "SqliteAiVersionLookup.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "VersionPageFetcher.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs"),
+            // FR-AIV-10: the evidence report shows findings as notes under the apps to confirm; it acts on nothing.
+            Path.Combine(src, "PCSteward.Application", "CyberEssentialsEvidenceReport.cs"),
         ];
         foreach (string file in Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&

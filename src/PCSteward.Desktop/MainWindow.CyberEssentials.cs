@@ -486,7 +486,7 @@ public sealed partial class MainWindow
     /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list and the apps to confirm; null before the first scan.</summary>
     private IReadOnlyList<CeInstalledApp>? CyberEssentialsInstalledApps() =>
         viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version,
-            CeReadinessPresenter.LacksUpdateEvidence(row.Status)))];
+            CeReadinessPresenter.LacksUpdateEvidence(row.Status)) { StableProductKey = row.StableProductKey })];
 
     /// <summary>FR-CE-04: the 14-day clock under Security update management, most urgent first.</summary>
     private void AddCyberEssentialsPatchClock(StackPanel panel, IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset now)

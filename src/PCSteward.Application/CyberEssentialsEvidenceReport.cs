@@ -19,7 +19,8 @@ public sealed record CeEvidenceInput(
     IReadOnlyList<CeFixLogEntry> Fixes,
     IReadOnlyList<CeInstalledApp>? InstalledApps = null,
     CeScanReconciliation? Scan = null,
-    CeAppCoverage? AppCoverage = null);
+    CeAppCoverage? AppCoverage = null,
+    IReadOnlyList<AiVersionFinding>? AiVersionFindings = null);
 
 /// <summary>The finished report: a suggested file name and one self-contained HTML document.</summary>
 public sealed record CeEvidenceReport(string SuggestedFileName, string Html);
@@ -178,11 +179,29 @@ public static class CeEvidenceReportBuilder
         {
             html.Append("<p>No update source knows these apps, or their source couldn't be checked, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n");
             AppendAppList(html, null, untracked.Where(app => app.Origin == CeAppOrigin.ThisAccount), withWhere: false);
+            AppendAiVersionNotes(html, AiVersionCeRules.NotesFor(untracked, input.AiVersionFindings));
             AppendAppList(html, "Installed only for another account", untracked.Where(app => app.Origin == CeAppOrigin.OtherAccount), withWhere: true);
             AppendAppList(html, "Portable programs (not installed, found in a folder)", untracked.Where(app => app.Origin == CeAppOrigin.Portable), withWhere: true);
         }
         AppendWhereLooked(html, input.AppCoverage);
     }
+
+    /// <summary>
+    /// FR-AIV-10 (ADR-038 rule 16): what the AI page check found for these apps. Shown as notes under the apps to confirm; the check's
+    /// result is the same with or without them.
+    /// </summary>
+    private static void AppendAiVersionNotes(StringBuilder html, IReadOnlyList<string> notes)
+    {
+        if (notes.Count == 0) return;
+        html.Append("<p><strong>What the AI page check found</strong></p>\n");
+        html.Append("<p>").Append(E(AiVersionReportNote)).Append("</p>\n<ul>\n");
+        foreach (string note in notes) html.Append("<li>").Append(E(note)).Append("</li>\n");
+        html.Append("</ul>\n");
+    }
+
+    /// <summary>FR-AIV-10: why these notes don't change the result.</summary>
+    public const string AiVersionReportNote =
+        "Each line is one page read on the date shown. A match isn't proof an app is up to date, and a newer version has no release date PC Steward trusts, so these apps still need you to confirm them.";
 
     /// <summary>FR-CE-10: names, each once, with the version and (for another account or a portable program) where it was found.</summary>
     private static void AppendAppList(StringBuilder html, string? heading, IEnumerable<CeInstalledApp> apps, bool withWhere)
