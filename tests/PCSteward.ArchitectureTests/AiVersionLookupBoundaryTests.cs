@@ -60,6 +60,8 @@ public sealed class AiVersionLookupBoundaryTests
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs"),
             // FR-AIV-06 (ADR-029): the ledgered client, which reserves, reads the key, claims, sends once and settles.
             Path.Combine(src, "PCSteward.Application", "AiVersionPaidRequests.cs"),
+            // FR-AIV-08 to FR-AIV-10: the page's words for the preview and results; it starts nothing.
+            Path.Combine(src, "PCSteward.Application", "AiVersionCheckPresentation.cs"),
             // FR-AIV-10: the evidence report shows findings as notes under the apps to confirm; it acts on nothing.
             Path.Combine(src, "PCSteward.Application", "CyberEssentialsEvidenceReport.cs"),
         ];

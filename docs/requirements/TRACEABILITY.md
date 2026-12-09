@@ -91,6 +91,7 @@
 - `AiVersionLookupStoreTests`: the app list in the policy's order, the coverage count (outside review question b), saved pages checked on save and read, every finding field kept, the newest per app, retention, and edited rows left out.
 - `AiVersionLookupBoundaryTests`: the store names no fetcher, model, update job or package mapping.
 - `AiVersionLookupApplicationTests.EachRequestIsReservedClaimedAndSettledInTheSpendingLedger` and `NothingIsSentWhenTheLedgerRefusesOrAIIsDisconnected` (real SQLite ledger); `AiVersionLookupBoundaryTests.EachLookupIsReservedClaimedAndSettledInOrder`.
+- `AiVersionLookupApplicationTests.ThePreviewSaysWhatWillBeSentWhatItMayCostAndWhyTheRestWont`, `ResultsPutNewerVersionsFirstAndShowTheirEvidence`, `EveryReasonHasPlainWords`.
 - `CeEvidenceReportTests.AiPageCheckFindingsAreNotesThatLeaveTheResultAtConfirm` and `AiVersionReviewFixesTests.NotesAreForThisAccountsAppsWithNoUpdateSourceAndTheSameInstalledVersion`: report notes, never a change of result.
 
 # AI check for outdated apps: outside review fixes (2026-12-08)

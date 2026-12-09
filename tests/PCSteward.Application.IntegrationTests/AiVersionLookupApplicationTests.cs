@@ -17,6 +17,8 @@ public sealed class AiVersionLookupApplicationTests
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 21, 0, 0, TimeSpan.Zero);
     private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus55Candidate;
     private static readonly AdvisoryAiTariff Tariff = new(1, "claude-opus-5-5", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
+    private static readonly string[] ExpectedNotSent = ["Blank Tool: Its page shows no version number.", "No Page App: The app names no web page, and you haven't saved one."];
+    private static readonly string[] ExpectedResultOrder = ["Beta Tool", "Alpha", "Gamma"];
     private static readonly string[] ProfileHeaders = ["Authorization", "anthropic-version", "Accept", "User-Agent", "Content-Type", "Content-Length"];
 
     // ---- The workflow ----
@@ -372,6 +374,63 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionLookupWorkflow filterOn = new(new FakePages(byUrl), obedient, () => Now);
         AiVersionRunPreview screened = await filterOn.PrepareAsync(apps, Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         Assert.IsTrue(screened.SettledWithoutModel.Count(finding => finding.Reason == AiVersionReason.PageHasTextAimedAtAi) >= 3, "With the filter on, most never reach a model at all.");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    public async Task ThePreviewSaysWhatWillBeSentWhatItMayCostAndWhyTheRestWont()
+    {
+        FakePages pages = new(new()
+        {
+            ["https://editor.example.com/download"] = Page("<h1>Example Editor 1.4.2 is the latest release</h1><p>Example Editor 1.4.1</p>"),
+            ["https://blank.example.com/"] = Page("<h1>Welcome</h1>"),
+        });
+        AiVersionCandidateApp[] candidates = [new("editor", "Example Editor", "Example Ltd", "1.3.0"), new("blank", "Blank Tool", null, "2.0"), new("none", "No Page App", null, "1.0")];
+        AiVersionDeclaredUrls[] declared = [new("editor", "https://editor.example.com/download?licence=ABC-123", null), new("blank", "https://blank.example.com/", null)];
+        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared, new Dictionary<string, string>());
+        AiVersionRunPreview preview = await new AiVersionLookupWorkflow(pages, new FakeModel(_ => null), () => Now)
+            .PrepareAsync(apps, Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+        Dictionary<string, string> names = candidates.ToDictionary(app => app.StableProductKey, app => app.DisplayName);
+
+        AiVersionPreviewView view = AiVersionCheckPresentation.Preview(preview, AiVersionLookupApps.Coverage([.. apps]), names);
+
+        Assert.IsTrue(view.CanSend);
+        Assert.AreEqual("1 app will be sent to claude-opus-5-5.", view.Heading);
+        StringAssert.StartsWith(view.Cost, "Worst case for this run: " + preview.Plan.WorstCase.ToDollarString() + " of your $2.00 cap.");
+        Assert.AreEqual("Of 3 apps no update source knows, 2 have a page PC Steward may read (2 named by the app itself, 0 you saved).", view.Coverage);
+        AiVersionPreviewRow row = view.ToSend.Single();
+        Assert.AreEqual("Example Editor", row.AppName);
+        Assert.AreEqual("editor.example.com, the app's own update page (the part after \"?\" was left off)", row.Page);
+        StringAssert.StartsWith(row.Detail, "Sent as \"Example Editor\" with 2 short extracts from the page");
+        CollectionAssert.AreEqual(ExpectedNotSent, view.NotSent.Select(notSent => notSent.AppName + ": " + notSent.Why).ToArray());
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void ResultsPutNewerVersionsFirstAndShowTheirEvidence()
+    {
+        AiVersionPageEvidence page = new(new(new Uri("https://www.example.com/download"), AiVersionSourceOrigin.AppUpdateInfoUrl), new Uri("https://www.example.com/download"), Now, 200, new string('a', 64));
+        AiVersionFinding newer = new("b", AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "1.0", "2.0", "Beta Tool 2.0", AiVersionSourceOrigin.AppUpdateInfoUrl,
+            page.Source.Url, page.FinalUrl, Now, 200, page.Sha256Hex, Claude.ModelId, Now) { ReadBy = AiVersionReadMethod.ModelQuote };
+        AiVersionFinding match = newer with { StableProductKey = "a", Verdict = AiVersionVerdict.MatchesVendorPage, InstalledVersion = "2.0" };
+        AiVersionFinding unknown = AiVersionFinding.UnknownFor("c", AiVersionReason.QuoteNotOnPage, "1.0", Now);
+        Dictionary<string, string> names = new() { ["a"] = "Alpha", ["b"] = "Beta Tool", ["c"] = "Gamma" };
+
+        IReadOnlyList<AiVersionResultRow> rows = AiVersionCheckPresentation.Results([unknown, match, newer], names);
+
+        CollectionAssert.AreEqual(ExpectedResultOrder, rows.Select(row => row.AppName).ToArray());
+        Assert.AreEqual("The page shows 2.0; 1.0 is installed. Check the maker's site and update it yourself.", rows[0].Result);
+        Assert.AreEqual("www.example.com (the app's own update page), 8 Dec 2026: Claude quoted \"Beta Tool 2.0\".", rows[0].Evidence);
+        Assert.AreEqual("Claude quoted text that isn't on the page, so it was ignored.", rows[2].Result);
+        Assert.IsNull(rows[2].Evidence);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-03")]
+    public void EveryReasonHasPlainWords()
+    {
+        foreach (AiVersionReason reason in Enum.GetValues<AiVersionReason>())
+            Assert.AreNotEqual("Unknown.", AiVersionCheckPresentation.ReasonText(reason), reason.ToString());
     }
 
     [TestMethod]
