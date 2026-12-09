@@ -47,6 +47,16 @@ After a successful attempt the script removes its temporary checkouts. OneDrive 
 
 Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): the settings fixes run only from the installed, signed PC Steward, so the VM run needs a signed MSI of the V3 branch. On `v3/ce-plus` only, `release-payload.yml` and `New-PCStewardRelease.ps1` also accept that branch. Its version ends in `-ce-plus-test`. Publishing still accepts `phase/4-beta` only (`Publish-PCStewardRelease.ps1`, `publish-release.yml`, and the app's own release check), so such a build can be signed but never published or offered as an update.
 
+**One command.** In Windows PowerShell 5.1, not elevated, in this repository, with gh signed in and the YubiKey to hand:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-PCStewardV3TestBuild.ps1
+```
+
+If `v3/ce-plus` can't build test MSIs yet, it finds the open pull request into `v3/ce-plus` that lets it (add `-PullRequest 196` to name it), asks you to type its number, waits for its checks and merges it into `v3/ce-plus` only. Then it starts the payload build on `v3/ce-plus` (or reuses a green one at the same commit), waits, downloads the payload and checks its SHA-256, and runs that commit's own `New-PCStewardRelease.ps1` from a separate checkout, which asks for the YubiKey PIN and a touch per signature. It prints where the signed MSI is. `-CheckOnly` reports what it would do and changes nothing. It never publishes, pushes, tags or deletes anything.
+
+The same steps by hand:
+
 1. On GitHub, open **Actions > Release payload > Run workflow** and choose branch `v3/ce-plus`. Wait for it to finish green. Download its `pc-steward-release-payload` artefact and note the run number in the run's address.
 2. In Windows PowerShell 5.1, not elevated, in a clone checked out at exactly that run's commit (`git checkout <commit>`):
    ```powershell

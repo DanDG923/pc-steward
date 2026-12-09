@@ -16,7 +16,7 @@
 
 - A Windows 11 PC with Hyper-V (Windows 11 Pro or Enterprise), or VirtualBox 7 on any PC. About 70 GB of free disk and 8 GB of RAM.
 - A Windows 11 (24H2 or 25H2, Pro edition) installation ISO from Microsoft.
-- **From Dan:** the signed test MSI of branch `v3/ce-plus` (its version ends in `-ce-plus-test`), made as in docs/release/RELEASING.md, "A signed test build from `v3/ce-plus`". Parts A and E don't need it; parts B, C and D do. (Settings fixes refuse to run from anything but the installed, signed PC Steward, so a copied folder or a debug build can't be used.)
+- **From Dan:** the signed test MSI of branch `v3/ce-plus` (its version ends in `-ce-plus-test`), made with `scripts\Start-PCStewardV3TestBuild.ps1` (docs/release/RELEASING.md, "A signed test build from `v3/ce-plus`"). Parts A and E don't need it; parts B, C and D do. (Settings fixes refuse to run from anything but the installed, signed PC Steward, so a copied folder or a debug build can't be used.)
 
 ## 1. Make the VM and take a checkpoint
 
