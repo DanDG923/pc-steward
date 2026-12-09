@@ -436,6 +436,9 @@ public sealed class AiVersionLookupTests
         Assert.AreEqual(5, score.Total);
         Assert.AreEqual(75, score.AgreementPercent);
         Assert.IsNull(AiVersionShadowScore.Of([AiVersionShadowOutcome.Unknown]).AgreementPercent);
+        // The shared accuracy harness gives the same figure, so the Cyber Essentials page reports accuracy one way.
+        Assert.AreEqual(AccuracyScore.Of([AccuracyOutcome.Agrees, AccuracyOutcome.Agrees, AccuracyOutcome.Agrees, AccuracyOutcome.Disagrees, AccuracyOutcome.Unknown]), score.ToAccuracyScore());
+        Assert.AreEqual(AccuracyOutcome.Agrees, AccuracyScoring.CompareVersions("1.4.2", "1.4.2.0"));
     }
 
     internal static AiVersionFinding Decide(AiVersionLookupRequest request, string? installed, string answer) =>

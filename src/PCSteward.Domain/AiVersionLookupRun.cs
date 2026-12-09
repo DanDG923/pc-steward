@@ -124,19 +124,30 @@ public enum AiVersionShadowOutcome
     Unknown,
 }
 
+/// <summary>
+/// The AI page check's accuracy counts. Scoring and the agreement figure come from the shared accuracy harness
+/// (<see cref="AccuracyScoring.CompareVersions"/>, <see cref="AccuracyScore"/>), so the Cyber Essentials page reports every
+/// accuracy figure the same way.
+/// </summary>
 public sealed record AiVersionShadowScore(int Agrees, int Disagrees, int Unknown)
 {
     public int Total => Agrees + Disagrees + Unknown;
 
-    /// <summary>Of the answers that named a version, the share that agreed with WinGet, in whole percent; null when none did.</summary>
-    public int? AgreementPercent => Agrees + Disagrees == 0 ? null : (int)Math.Round(100.0 * Agrees / (Agrees + Disagrees), MidpointRounding.AwayFromZero);
+    /// <summary>Of the answers that named a version, the share that agreed with the reference, in whole percent; null when none did.</summary>
+    public int? AgreementPercent => ToAccuracyScore().AgreementPercent;
 
-    public static AiVersionShadowOutcome Score(string? pageVersion, string wingetVersion)
+    /// <summary>The same counts as the shared harness's score.</summary>
+    public AccuracyScore ToAccuracyScore() => new(Agrees, Disagrees, Unknown, 0, 0, 0);
+
+    public static AiVersionShadowOutcome Score(string? pageVersion, string referenceVersion)
     {
-        ArgumentNullException.ThrowIfNull(wingetVersion);
-        if (string.IsNullOrWhiteSpace(pageVersion)) return AiVersionShadowOutcome.Unknown;
-        VersionComparisonResult comparison = VersionComparison.Compare(new(wingetVersion, pageVersion));
-        return comparison.Outcome == VersionComparisonOutcome.Equal ? AiVersionShadowOutcome.Agrees : AiVersionShadowOutcome.Disagrees;
+        ArgumentNullException.ThrowIfNull(referenceVersion);
+        return AccuracyScoring.CompareVersions(pageVersion, referenceVersion) switch
+        {
+            AccuracyOutcome.Agrees => AiVersionShadowOutcome.Agrees,
+            AccuracyOutcome.Disagrees => AiVersionShadowOutcome.Disagrees,
+            _ => AiVersionShadowOutcome.Unknown,
+        };
     }
 
     public static AiVersionShadowScore Of(IEnumerable<AiVersionShadowOutcome> outcomes)
