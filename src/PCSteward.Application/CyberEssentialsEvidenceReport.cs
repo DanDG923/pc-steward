@@ -161,7 +161,7 @@ public static class CeEvidenceReportBuilder
         html.Append("</tbody>\n</table>\n");
     }
 
-    /// <summary>Second review item 4: the apps no update source knows, named so the owner can confirm each one.</summary>
+    /// <summary>Second review item 4: the apps no update source knows or could check, named so the owner can confirm each one.</summary>
     private static void AppendAppsWithoutUpdateSource(StringBuilder html, CeEvidenceInput input)
     {
         html.Append("<h3>Apps PC Steward can't check for updates</h3>\n");
@@ -173,10 +173,10 @@ public static class CeEvidenceReportBuilder
         }
         CeInstalledApp[] untracked = [.. input.InstalledApps.Where(app => app.NoUpdateSource)];
         if (untracked.Length == 0)
-            html.Append("<p>An update source knows every app PC Steward found.</p>\n");
+            html.Append("<p>An update source knows, and has checked, every app PC Steward found.</p>\n");
         else
         {
-            html.Append("<p>No update source knows these apps, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n");
+            html.Append("<p>No update source knows these apps, or their source couldn't be checked, so PC Steward can't tell whether they're up to date. Confirm each one is on its maker's latest version.</p>\n");
             AppendAppList(html, null, untracked.Where(app => app.Origin == CeAppOrigin.ThisAccount), withWhere: false);
             AppendAppList(html, "Installed only for another account", untracked.Where(app => app.Origin == CeAppOrigin.OtherAccount), withWhere: true);
             AppendAppList(html, "Portable programs (not installed, found in a folder)", untracked.Where(app => app.Origin == CeAppOrigin.Portable), withWhere: true);

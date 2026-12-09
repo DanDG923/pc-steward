@@ -452,11 +452,12 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// FR-CE-04: app updates still waiting, with when each was first seen. Null when update checks are off, no source has been
-    /// checked yet, or the saved checks can't be read, so the readiness check says "not checked" instead of passing on no evidence.
+    /// checked yet, every source failed, or the saved checks can't be read, so the readiness check says "not checked" instead of
+    /// passing on no evidence.
     /// </summary>
     private async Task<IReadOnlyList<CeOutstandingUpdate>?> CyberEssentialsOutstandingUpdatesAsync()
     {
-        if (ceUpdateClock is null || !viewModel.IsUpdateSourceEnabled || viewModel.Sources.Count == 0) return null;
+        if (ceUpdateClock is null || !viewModel.IsUpdateSourceEnabled || !CeReadinessPresenter.AnyUpdateSourceChecked(viewModel.Sources)) return null;
         try
         {
             // A pin, ignore or skip never hides a waiting update from the clock; it is marked so the page and report say so.
@@ -482,10 +483,10 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list; null before the first scan.</summary>
+    /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list and the apps to confirm; null before the first scan.</summary>
     private IReadOnlyList<CeInstalledApp>? CyberEssentialsInstalledApps() =>
         viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version,
-            row.Status == nameof(UpdateIntelligenceStatus.Unmanaged)))];
+            CeReadinessPresenter.LacksUpdateEvidence(row.Status)))];
 
     /// <summary>FR-CE-04: the 14-day clock under Security update management, most urgent first.</summary>
     private void AddCyberEssentialsPatchClock(StackPanel panel, IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset now)

@@ -173,6 +173,35 @@ public sealed class CyberEssentialsPresentationTests
         Assert.AreEqual("Pinned by you. It still counts for Cyber Essentials.", row.OwnerHold);
     }
 
+    private static SourceSnapshot Source(string id, SourceSnapshotState state) => new(id, null, null, state, [], []);
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void AnEmptyClockCountsOnlyWhenASourceGaveAResult()
+    {
+        // Codex review on PR #196: a fresh install whose every source failed has nothing saved, so it is "not checked", never a pass.
+        Assert.IsFalse(CeReadinessPresenter.AnyUpdateSourceChecked([]));
+        Assert.IsFalse(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.Unavailable), Source("chocolatey", SourceSnapshotState.Unavailable)]));
+        Assert.IsFalse(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.LocalOnly)]));
+        Assert.IsTrue(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.Cached), Source("chocolatey", SourceSnapshotState.Unavailable)]));
+        Assert.IsTrue(CeReadinessPresenter.AnyUpdateSourceChecked([Source("winget", SourceSnapshotState.Live)]));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-04")]
+    public void AnAppWhoseSourceCouldNotBeCheckedIsConfirmNeverAPass()
+    {
+        Assert.IsTrue(CeReadinessPresenter.LacksUpdateEvidence(nameof(UpdateIntelligenceStatus.FailedUnavailable)));
+        Assert.IsTrue(CeReadinessPresenter.LacksUpdateEvidence(nameof(UpdateIntelligenceStatus.Unmanaged)));
+        Assert.IsFalse(CeReadinessPresenter.LacksUpdateEvidence(nameof(UpdateIntelligenceStatus.Current)));
+        Assert.IsFalse(CeReadinessPresenter.LacksUpdateEvidence(nameof(UpdateIntelligenceStatus.VerifiedUpdate)));
+        CeInstalledApp[] apps = [new("7-Zip", "24.09", CeReadinessPresenter.LacksUpdateEvidence(nameof(UpdateIntelligenceStatus.FailedUnavailable))), new("Firefox", "146.0")];
+        CeCheckResult result = CeReadinessRules.Evaluate(Ready with { OutstandingAppUpdates = [], InstalledApps = apps }, Now).Single(check => check.Id == CeCheckId.AppUpdatesInstalled);
+        Assert.AreEqual(CeCheckOutcome.Review, result.Outcome);
+        Assert.AreEqual(CeReason.AppsWithoutUpdateSource, result.Reason);
+        StringAssert.Contains(CeReadinessPresenter.Finding(result), "can't tell whether 1 app is up to date");
+    }
+
     private static UpdateIntelligenceItem Item(string key, UpdateIntelligenceStatus status, string source, string package) =>
         new(key, status, new PackageMapping(source, package, "1", MappingConfidence.High, MappingOrigin.Automatic, "", false, [],
             new VersionComparisonResult(VersionComparisonOutcome.Newer, default)), "");

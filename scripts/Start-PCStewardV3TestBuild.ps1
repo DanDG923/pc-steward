@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     # The open pull request into v3/ce-plus to merge first, when v3/ce-plus can't build signed test MSIs yet (for example 196).
-    # Without it the script finds the one open pull request into v3/ce-plus that brings that change, if there is one.
+    # Only one named here is ever merged, and only if the owner opened it from a branch of this repository (never a fork).
     [int]$PullRequest,
     # Where the downloaded payload and the signed MSI go: a new v3-test-<time> folder inside it.
     # Default: %LOCALAPPDATA%\PCSteward-Release.
@@ -16,9 +16,11 @@ param(
 # Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): one command for a signed TEST MSI of v3/ce-plus, for the settings-fix
 # VM run (docs/review/ADR-037_VM_RUNBOOK.md). Run it in Windows PowerShell 5.1 as the owner, not elevated, from this
 # repository, with the GitHub CLI (gh) signed in and the YubiKey to hand. It runs the reviewed steps in order and checks each:
-#   1. If v3/ce-plus can't build signed test MSIs yet, the one open pull request that brings that change is merged into
-#      v3/ce-plus (never into phase/4-beta) once its checks pass, at exactly the commit checked here. Starting the script is
-#      the owner's go-ahead (owner request 2026-12-09: "literally all I do is the yubi bit").
+#   1. If v3/ce-plus can't build signed test MSIs yet, the pull request named by -PullRequest that brings that change is
+#      merged into v3/ce-plus (never into phase/4-beta) once its checks pass, at exactly the commit checked here. Starting the
+#      script with that number is the owner's go-ahead (owner request 2026-12-09: "literally all I do is the yubi bit").
+#      Codex security review on PR #196: the repository is public, so a pull request is never picked by its contents alone.
+#      It must be named, opened by the owner and come from a branch of this repository, not a fork.
 #   2. release-payload.yml on v3/ce-plus at exactly the branch's head, waited for. A green run at that commit is reused.
 #   3. Its pc-steward-release-payload artefact is downloaded and must have the SHA-256 GitHub recorded.
 #   4. New-PCStewardRelease.ps1 from a checkout of exactly that commit checks the run and the payload again and signs with the
@@ -36,6 +38,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this script from a normal (not elevated) PowerShell window.' }
 
 $repository = 'DanDG923/pc-steward'
+$owner = 'DanDG923'
 $testBranch = 'v3/ce-plus'
 $payloadWorkflow = 'release-payload.yml'
 $artifactName = 'pc-steward-release-payload'
@@ -110,17 +113,16 @@ $head = Invoke-PCStewardGit @('rev-parse', "origin/$testBranch")
 $ready = Test-PCStewardTestBuildCommit $head
 $merge = $null
 if (!$ready) {
-    $open = Get-PCStewardJson @('pr', 'list', '--repo', $repository, '--base', $testBranch, '--state', 'open', '--json', 'number,headRefName,headRefOid,title,url,isDraft')
-    if ($PullRequest) { $open = @($open | Where-Object { [int]$_.number -eq $PullRequest }) }
+    if (!$PullRequest) { throw "$testBranch can't build signed test MSIs yet. Run again with -PullRequest <number> of your pull request that brings that change." }
+    $open = Get-PCStewardJson @('pr', 'list', '--repo', $repository, '--base', $testBranch, '--state', 'open', '--json', 'number,headRefName,headRefOid,title,url,isDraft,isCrossRepository,author')
+    # Only the named pull request, opened by the owner from a branch of this repository (a fork's can't be merged by this).
+    $open = @($open | Where-Object { [int]$_.number -eq $PullRequest -and $_.isCrossRepository -eq $false -and [string]$_.author.login -ceq $owner })
     $candidates = @()
     foreach ($pr in $open) {
         $null = Invoke-PCStewardGit @('fetch', '--quiet', 'origin', "refs/pull/$($pr.number)/head")
         if (Test-PCStewardTestBuildCommit ([string]$pr.headRefOid)) { $candidates += $pr }
     }
-    if ($candidates.Count -ne 1) {
-        if ($PullRequest) { throw "Pull request #$PullRequest is not an open pull request into $testBranch that lets it build signed test MSIs." }
-        throw "$testBranch can't build signed test MSIs yet, and $($candidates.Count) open pull requests into it would let it. Run again with -PullRequest <number>."
-    }
+    if ($candidates.Count -ne 1) { throw "Pull request #$PullRequest is not an open pull request into $testBranch, opened by $owner from this repository, that lets it build signed test MSIs." }
     $merge = $candidates[0]
 }
 
@@ -211,9 +213,14 @@ Write-Host 'Signing. Have the YubiKey ready: its PIN, then a touch for each sign
 & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $signingScript -PayloadZip $zip -RunId $runId -OutputRoot $signed
 if ($LASTEXITCODE -ne 0) { throw "Signing did not finish (exit code $LASTEXITCODE). The checkout is kept at $checkout. Fix the cause, then run this script again." }
 Remove-PCStewardCheckout $checkout
+# The MSI file is named by its numeric MSI version (PCSteward-0.1.22.msi), so the test suffix is checked in the release record
+# New-PCStewardRelease.ps1 writes beside it, whose product version must end in -ce-plus-test.
 $msi = @(Get-ChildItem -LiteralPath $signed -Recurse -Filter '*.msi' -File)
-if ($msi.Count -ne 1 -or $msi[0].Name -notmatch [regex]::Escape("-$testSuffix")) { throw "Expected one $testSuffix MSI in $signed, found $($msi.Count)." }
+$records = @(Get-ChildItem -LiteralPath $signed -Recurse -Filter 'release.json' -File)
+if ($msi.Count -ne 1 -or $records.Count -ne 1) { throw "Expected one signed MSI and one release.json in $signed, found $($msi.Count) and $($records.Count)." }
+$productVersion = [string]((Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json).productVersion)
+if (!$productVersion.EndsWith("-$testSuffix", [StringComparison]::Ordinal)) { throw "The signed MSI's product version is $productVersion, not a -$testSuffix build. Do not install it." }
 Write-Host ''
-Write-Host "Signed TEST MSI: $($msi[0].FullName)"
+Write-Host "Signed TEST MSI ($productVersion): $($msi[0].FullName)"
 Write-Host 'Copy it into the test VM only and install it there (msiexec /i, or double-click). Never publish it or install it on a PC you use.'
 Write-Host 'Then follow docs/review/ADR-037_VM_RUNBOOK.md.'

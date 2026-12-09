@@ -38,6 +38,9 @@ public sealed class ReleaseV3TestBuildBoundaryTests
         StringAssert.Contains(script, "$null = Invoke-PCStewardGit @('worktree', 'add', '--detach', $checkout, $commit)");
         StringAssert.Contains(script, "$signingScript = Join-Path $checkout 'scripts\\New-PCStewardRelease.ps1'");
         StringAssert.Contains(script, "-File $signingScript -PayloadZip $zip -RunId $runId -OutputRoot $signed");
+        // Dan's first run: the MSI is named by its numeric version, so the test suffix is checked in release.json instead.
+        StringAssert.Contains(script, "if (!$productVersion.EndsWith(\"-$testSuffix\", [StringComparison]::Ordinal)) { throw");
+        Assert.IsFalse(script.Contains("$msi[0].Name -notmatch", StringComparison.Ordinal), "the MSI's file name has no test suffix");
     }
 
     [TestMethod]
@@ -47,6 +50,11 @@ public sealed class ReleaseV3TestBuildBoundaryTests
         Assert.AreEqual(1, Regex.Count(script, @"'pr', 'merge'"));
         Assert.IsFalse(Regex.IsMatch(Code(script), @"'(pull|checkout|switch|reset|stash|clean)'"), "the owner's clone is never changed");
         StringAssert.Contains(script, "if ($candidates.Count -ne 1) {");
+        // Codex security review on PR #196: only a pull request the owner names, opened by the owner, never from a fork.
+        StringAssert.Contains(script, "if (!$PullRequest) { throw");
+        StringAssert.Contains(script, "[int]$_.number -eq $PullRequest -and $_.isCrossRepository -eq $false -and [string]$_.author.login -ceq $owner");
+        StringAssert.Contains(script, "$owner = 'DanDG923'");
+        Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("if (!$PullRequest) { throw", StringComparison.Ordinal));
         StringAssert.Contains(script, "@('pr', 'merge', $prNumber, '--repo', $repository, '--merge', '--match-head-commit', $prHead)");
         StringAssert.Contains(script, "'pr', 'list', '--repo', $repository, '--base', $testBranch, '--state', 'open'");
         Assert.IsLessThan(script.IndexOf("'pr', 'merge'", StringComparison.Ordinal), script.IndexOf("if ($CheckOnly) {", StringComparison.Ordinal));

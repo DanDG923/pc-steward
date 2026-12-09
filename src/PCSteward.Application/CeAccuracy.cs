@@ -12,14 +12,15 @@ public static class CeScanAccuracy
 {
     /// <summary>
     /// FR-CE-11: each high or critical scanner finding PC Steward showed as a waiting update agrees; one it didn't is missed; a
-    /// waiting update the scanner didn't report is extra. Lower-severity findings aren't scored.
+    /// waiting update the scanner didn't report is extra. Lower-severity findings aren't scored, matched or not, so a matched
+    /// medium finding never counts as an agreement in the high-or-critical score.
     /// </summary>
     public static IReadOnlyList<AccuracyCase> Cases(CeScanReconciliation scan)
     {
         ArgumentNullException.ThrowIfNull(scan);
         return
         [
-            .. scan.Both.Select(match => new AccuracyCase(match.Finding.Title, AccuracyOutcome.Agrees, match.PcStewardItem, match.Finding.Title)),
+            .. scan.Both.Where(match => match.Finding.Severity >= CeScanSeverity.High).Select(match => new AccuracyCase(match.Finding.Title, AccuracyOutcome.Agrees, match.PcStewardItem, match.Finding.Title)),
             .. scan.ScannerOnly.Select(match => new AccuracyCase(match.Finding.Title, AccuracyOutcome.Missed, null, match.Finding.Title)),
             .. scan.PcStewardOnly.Select(item => new AccuracyCase(item, AccuracyOutcome.Extra, item, null)),
         ];
