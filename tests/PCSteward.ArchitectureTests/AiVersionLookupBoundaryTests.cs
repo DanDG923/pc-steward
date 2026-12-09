@@ -53,6 +53,9 @@ public sealed class AiVersionLookupBoundaryTests
             Path.Combine(src, "PCSteward.Domain", "AiVersionLookupRun.cs"),
             Path.Combine(src, "PCSteward.Domain", "AiVersionCeRules.cs"),
             Path.Combine(src, "PCSteward.Application", "AiVersionLookupWorkflow.cs"),
+            // FR-AIV-03 and FR-AIV-08: where findings are kept, and the read-back checks. Neither names a fetcher, a model or a job.
+            Path.Combine(src, "PCSteward.Application", "AiVersionLookupStore.cs"),
+            Path.Combine(src, "PCSteward.Persistence.Sqlite", "SqliteAiVersionLookup.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "VersionPageFetcher.cs"),
             Path.Combine(src, "PCSteward.AdvisoryAi.Windows", "AnthropicVersionLookupClient.cs"),
         ];
@@ -63,5 +66,16 @@ public sealed class AiVersionLookupBoundaryTests
             bool names = Regex.IsMatch(File.ReadAllText(file), @"\b(AiVersionFinding|IAiVersionPageFetcher|IAiVersionModelClient|AiVersionLookupWorkflow)\b");
             Assert.AreEqual(allowed.Contains(file, StringComparer.Ordinal), names, file);
         }
+
+        // ADR-038 rule 16: storing a finding never reaches a fetch, a model, an update job or a package mapping.
+        foreach (string store in new[] { Path.Combine(src, "PCSteward.Application", "AiVersionLookupStore.cs"), Path.Combine(src, "PCSteward.Persistence.Sqlite", "SqliteAiVersionLookup.cs") })
+        {
+            string text = File.ReadAllText(store);
+            foreach (string forbidden in ForbiddenInStore)
+                Assert.IsFalse(text.Contains(forbidden, StringComparison.Ordinal), $"{store}: {forbidden}");
+        }
     }
+
+    private static readonly string[] ForbiddenInStore =
+        ["IAiVersionPageFetcher", "IAiVersionModelClient", "HttpClient", "ApprovedUpdateJob", "UpdateJob", "ManualMapping", "update_jobs", "manual_mappings", "approved_update_jobs"];
 }
