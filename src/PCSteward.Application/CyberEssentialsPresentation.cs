@@ -198,9 +198,9 @@ public static class CeReadinessPresenter
             CeReason.AppUpdatesWithinFourteenDays => $"{Count(Int(First()), "app update is", "app updates are")} waiting, all within 14 days. The next is due {DaysText(Int(Second()))}.",
             CeReason.AppUpdatesOverdue => $"Waiting more than 14 days since release (or since PC Steward first saw it, where the release date isn't known): {List(s)}.",
             CeReason.AppUpdatesAgeUnknown => $"Waiting, and the update source gives no release date, so PC Steward can't tell whether 14 days have passed: {List(s)}. Confirm: age unknown.",
-            CeReason.AppsWithoutUpdateSource => $"No app updates waiting that PC Steward can see, but no update source knows {Count(s.Count, "app", "apps")}, so it can't tell whether they're up to date: {List(s)}.",
+            CeReason.AppsWithoutUpdateSource => $"No app updates waiting that PC Steward can see, but it can't tell whether {Count(s.Count, "app is", "apps are")} up to date, because no update source knows them or their source couldn't be checked: {List(s)}.",
             CeReason.OtherAccountsAppsNotRead => $"No app updates waiting that PC Steward can see, but it couldn't read the apps installed only for {Count(s.Count, "other account", "other accounts")} on this PC: {List(s)}. Windows lets only that account, or an administrator, read them.",
-            CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet, or update checks are off.",
+            CeReason.AppUpdatesNotChecked => "PC Steward hasn't checked for app updates yet, no update source could be reached, or update checks are off.",
             CeReason.UnsupportedSoftwareFound => $"These no longer get security updates from their makers: {List(s)}.",
             CeReason.NoKnownUnsupportedSoftware => $"None of the {First()} products on PC Steward's end-of-support list is installed.",
             CeReason.InstalledAppsNotScanned => "PC Steward hasn't scanned this PC's apps yet.",
@@ -298,6 +298,24 @@ public static class CeReadinessPresenter
         CeOwnerHold.Skipped => "Skipped by you. It still counts for Cyber Essentials.",
         _ => null
     };
+
+    /// <summary>
+    /// FR-CE-04/04a (Codex review on PR #196): an empty clock means "no app updates waiting" only when at least one update source
+    /// has given a result, now or saved from an earlier check. When every source failed, or none has been checked, the
+    /// app-update check is "not checked", never a pass on no evidence.
+    /// </summary>
+    public static bool AnyUpdateSourceChecked(IEnumerable<SourceSnapshot> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        return sources.Any(source => source.State is SourceSnapshotState.Live or SourceSnapshotState.Cached);
+    }
+
+    /// <summary>
+    /// FR-CE-04 (second review item 4, Codex review on PR #196): an app PC Steward can't say is up to date. Either no update
+    /// source knows it, or its source couldn't be checked. Either way it is Confirm, never a pass.
+    /// </summary>
+    public static bool LacksUpdateEvidence(string status) =>
+        status is nameof(UpdateIntelligenceStatus.Unmanaged) or nameof(UpdateIntelligenceStatus.FailedUnavailable);
 
     /// <summary>
     /// FR-CE-04 (owner review 2026-12-08): marks each waiting update whose app the owner pinned, ignored or skipped, matched by

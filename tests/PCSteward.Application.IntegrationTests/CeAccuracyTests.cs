@@ -27,6 +27,17 @@ public sealed class CeAccuracyTests
 
     [TestMethod]
     [TestCategory("FR-CE-11")]
+    public void AMatchedLowerSeverityFindingIsNeitherAnAgreementNorExtra()
+    {
+        // Codex review on PR #196: a matched medium finding must not lift the high-or-critical score.
+        CeScanMatch medium = new(new("Notepad++ < 8.7", CeScanSeverity.Medium, "DAN-PC", []), "Notepad++");
+        CeScanReconciliation scan = Scan([Finding("7-Zip < 24.09")], [medium], []);
+        Assert.AreEqual(new AccuracyScore(0, 0, 0, 1, 0, 0), AccuracyScore.Of(CeScanAccuracy.Cases(scan)));
+        Assert.AreEqual("PC Steward showed 0 of the scanner's 1 high or critical finding (0%).", CeScanAccuracy.Line(scan));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-CE-11")]
     public void AnEmptyComparisonSaysSoRatherThanAPercentage()
     {
         Assert.AreEqual("The scanner reported no high or critical findings to compare.", CeScanAccuracy.Line(Scan([], [], [])));
