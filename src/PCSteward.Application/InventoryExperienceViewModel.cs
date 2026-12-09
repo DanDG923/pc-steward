@@ -92,6 +92,8 @@ public sealed class InventoryExperienceViewModel
     public DateTimeOffset? LastScanAt { get; private set; }
     public IReadOnlyDictionary<UpdateIntelligenceStatus, int> UpdateStatusCounts { get; private set; } = Enum.GetValues<UpdateIntelligenceStatus>().ToDictionary(status => status, _ => 0);
     public IReadOnlyCollection<UpdateIntelligenceItem> AttentionNeeded { get; private set; } = [];
+    /// <summary>FR-CE-04: every item of the latest assessment, so the Cyber Essentials clock can say which updates the owner held back.</summary>
+    public IReadOnlyCollection<UpdateIntelligenceItem> UpdateItems { get; private set; } = [];
     public IReadOnlyDictionary<string, UpdateDetail> UpdateDetails { get; private set; } = new Dictionary<string, UpdateDetail>(StringComparer.Ordinal);
     /// <summary>
     /// Installed apps matched to a package in an update source that is turned on. UI review 2026-11-13 (item 14): these are the
@@ -173,7 +175,7 @@ public sealed class InventoryExperienceViewModel
     public void CompleteUpdateCheck() => IsCheckingUpdates = false;
     public void LoadUpdateIntelligence(UpdateIntelligenceSummary summary)
     {
-        ArgumentNullException.ThrowIfNull(summary); UpdateStatusCounts = summary.Counts; AttentionNeeded = summary.AttentionNeeded; Sources = summary.Sources.ToArray();
+        ArgumentNullException.ThrowIfNull(summary); UpdateStatusCounts = summary.Counts; AttentionNeeded = summary.AttentionNeeded; Sources = summary.Sources.ToArray(); UpdateItems = summary.Items.ToArray();
         Dictionary<string, UpdateIntelligenceItem> items = summary.Items.ToDictionary(item => item.StableProductKey, StringComparer.Ordinal);
         // A row the new summary has no item for (WinGet's own record of an app another row already carries) goes back to plain
         // "Installed", so a status from an earlier assessment can't keep it on the Updates page.

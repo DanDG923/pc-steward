@@ -1,3 +1,88 @@
+# V3: accuracy harness (2026-12-08)
+
+`FR-CE-11`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `AccuracyHarnessTests` (answers and versions scored the same way everywhere; counts and unset measures; the end-of-support list against `Accuracy/end-of-support-corpus.json`).
+- `CeAccuracyTests` (scan findings shown, missed and extra; the plain-words line; empty comparisons).
+- `CyberEssentialsReadinessTests.SoftwarePastItsEndOfSupportFailsAndFindingNoneIsForReview` now expects Office LTSC 2021 to fail.
+
+# V3: other accounts' apps and portable programs (2026-12-08)
+
+`FR-CE-10`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests.OtherAccountsWhoseAppsWerentReadMakeTheCheckConfirmNeverAPass`, `APortableOrOtherAccountsProgramOutOfSupportFails`.
+- `CeAppCoverageTests` (portable programs named from version resources with fallbacks; installers, uninstallers and non-programs left out; merge keeps each account's apps and drops portable copies the inventory lists; unread accounts named once; the Windows search runs on this machine).
+- `CeEvidenceReportTests.TheReportGroupsOtherAccountsAppsAndPortableProgramsAndSaysWhereItLooked`, `WithoutTheExtraSearchTheReportSaysOnlyThisAccountWasRead`.
+
+# V3: unlock length and end-of-support additions (2026-12-08)
+
+`FR-CE-09`, `FR-CE-04`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests.UnlockLengthPassesOnlyWhenWindowsEnforcesSixAndIsNeverAPassUnread`.
+- `CyberEssentialsReadinessTests.TheSecondReviewsEndOfSupportEntriesMatch` (Python 3.10, Node.js 23 and 25, Java 22 and 24 match; Python 3.11, Node.js 24, Java 17, 21 and 25 don't).
+
+# V3: optional scanner report import (2026-12-08)
+
+`FR-CE-08`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CeScannerImportTests` (Nessus and Greenbone samples read for this PC's host; DTD/external entity, non-XML, unknown and empty reports refused; scanner-only, matched and PC-Steward-only lines; the report carries the comparison instead of the disclaimer and encodes scanner text).
+
+# V3: Windows updates installed (2026-12-08)
+
+`FR-CE-07`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests` (an update published 20 days ago fails on the first scan; hidden updates count; paused, off, stale, deferred, managed or old-quality-update PCs can't pass; undated updates are never "within 14 days"; nothing read is Unknown).
+- `CyberEssentialsPresentationTests` (which history titles are monthly quality updates; policy and stale-search wording).
+- `ReadinessReaderBoundaryTests.NativeComRegistryAndWmiAccessIsReadOnly` (the Windows Update reader searches only its local store, reads history, and never installs, downloads or hides).
+
+# V3: 14-day clock from release dates, held updates and untracked apps (2026-12-08)
+
+`FR-CE-04a`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CyberEssentialsReadinessTests` (an update first seen today but released 30 days ago is overdue; one with no release date is never "within 14 days" and is still overdue past 14 days from first seen; implausible dates are ignored; apps with no update source make the check Review).
+- `CeReleaseDateTests` (fixed `winget show` arguments; IDs and versions that could read as options are refused; the date counts only for the same package and version; only the `winget` source is asked; each version once; failures aren't saved; the read limit; nothing here stops the clock being read).
+- `CeUpdateClockStoreTests.TheReleaseDateOfTheVersionFirstSeenIsKeptAndAskedForOnce` (the first-seen version's date, untrusted storage, pruning on install, Clear source metadata).
+- `CyberEssentialsPresentationTests` (age-unknown rows, "Released" dates, a pinned overdue update still fails and is labelled).
+- `CeEvidenceReportTests` (the coverage disclaimer is always in the report; apps with no update source are named and encoded).
+
+# V3 step 4: dated Cyber Essentials evidence report (2026-12-08)
+
+`FR-CE-06`; [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `CeEvidenceReportTests` (file name and local date; self-contained, with no script, link or external resource and a blocking content security policy; every check with its requirement line; the 14-day clock; fixes shown as the fresh check confirmed them; every value HTML-encoded).
+- `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing` now also checks that the page says a fix changes only the settings the owner confirms.
+- Not yet run on a real PC.
+
+# V3 step 3: confirmed Cyber Essentials settings fixes (2026-12-08)
+
+`FR-CE-05`, `TM-03/04/13`, ADR-037 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- Rules: `CyberEssentialsFixTests` (which findings get a fix and which stay guided; the only request shape; AutoPlay, Guest, lockout and UAC rules never weaken a stricter setting; only a fresh check confirms a fix).
+- Session and wire format: `CeSettingsFixSessionTests` (exact session line, selected before the probe; canonical request and response; each fix applied once in order; a machine fault is a failed fix; an uncorrelated or malformed request changes nothing and gets no answer).
+- Boundaries: `CeSettingsFixBoundaryTests` (two fixed HKLM keys, three named values, five netapi32 imports, no process or file access; only the entry point builds the machine), plus the launcher, binding-lifetime, reader-construction and native-port pins in `ElevatedRuntimeEnvironmentBoundaryTests`, `DeploymentCapabilityBoundaryTests` and `HelperEndpointBoundaryTests`.
+- Page: `CeFixPresentationTests` (each fix says what changes and how to undo it; nothing-changed and lost-answer results; the result follows the fresh check).
+- ADR-037 amendment 1 (outside review): "never weaker" property tests for every fix from every sampled starting state, value shapes and the desktop's reads in `CyberEssentialsFixTests`; before and after values, a failed fix not stopping the next and wrong-shaped answers in `CeSettingsFixSessionTests`; saved records, restart re-check, Now/After text, lockout warning, managed-PC text, undo steps quoting the saved value and the helper-read-differently note in `CeFixRecordTests`; the report's Before, After and To undo columns in `CeEvidenceReportTests`; the full lockout and managed-PC reads as a standard user in `CyberEssentialsPresentationTests.TheReadersWorkOnThisMachine` (Windows CI).
+- Disposable host: `CeSettingsFixHostTests` (CI job `ce-settings-fix-host`) runs the elevated Windows code from 2 to 5 starting states per fix and compares with `reg query`, `net user` and `net accounts`; it found Windows reports "until an administrator unlocks it" as 0xFFFFFFFF.
+- Not yet run through the signed helper: the owner's VM run, [ADR-037_VM_RUNBOOK.md](../review/ADR-037_VM_RUNBOOK.md).
+
+# V3 step 2: 14-day update clock and end-of-support software (2026-12-08)
+
+`FR-CE-04`, ADR-036 amendment 1 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- Rules: `CyberEssentialsReadinessTests` (overdue fails and names apps oldest first; within 14 days is Review; clock boundaries; what counts as waiting; end-of-support matches by date, .NET Framework, Office LTSC 2021 and Node.js versions; finding none is Review; every entry dated on or before the list's check date).
+- Store: `CeUpdateClockStoreTests` (first-seen kept across checks and newer releases, dropped when installed, restarted for a new update; dated from the previous check when V2 left no row; cleared with source metadata; not a numbered migration, so the schema stays 18).
+- Page: `CyberEssentialsPresentationTests` (finding and fix wording, Updates and Installed apps links, clock order and wording). Notification: `CePatchClockNotificationTests`.
+- Not yet shown on a real PC.
+
+# V3 step 1: Cyber Essentials readiness check (2026-12-08)
+
+`FR-CE-01`, `FR-CE-02`, `FR-CE-03`, ADR-036 (Proposed); [brief](V3_CE_PLUS.md). Branch `v3/ce-plus`.
+
+- `FR-CE-01`: `CyberEssentialsReadinessTests` (Domain: every check once, one control each; nothing read is never a pass; firewall, AutoPlay, accounts, lockout, updates, UAC, anti-malware and SmartScreen rules); `CyberEssentialsPresentationTests` (grouping by control, failures first, finding and fix text, Security Center state decoding, and a smoke test that reads the CI runner's own settings as a standard user); `ReadinessReaderBoundaryTests` (read-only readers: references, P/Invokes, ProgIDs, queries, registry).
+- `FR-CE-02`: `CyberEssentialsReadinessTests.WindowsMustStillGetSecurityUpdates` (24H2 Home/Pro ended 13 Oct 2026; Enterprise runs to Oct 2027; ending within 60 days; LTSC and unlisted builds not guessed); `CyberEssentialsPresentationTests.WindowsSupportDatesReadAsDates`.
+- `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
+- Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
+
 # AI check for outdated apps: outside review fixes (2026-12-08)
 
 `FR-AIV-02` to `FR-AIV-11`, ADR-038 revision 2; [brief](V3_AI_VERSION_LOOKUP.md).

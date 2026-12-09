@@ -36,7 +36,9 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 $repository = 'DanDG923/pc-steward'
 $workflowPath = '.github/workflows/release-payload.yml'
 $artifactName = 'pc-steward-release-payload'
-$allowedBranches = @('phase/4-beta')
+# v3/ce-plus: signed test MSIs for the settings-fix VM run only (owner decision 2026-12-09, ADR-037 amendment 1 item 4). They
+# can't be published: Publish-PCStewardRelease.ps1 and publish-release.yml accept phase/4-beta only.
+$allowedBranches = @('phase/4-beta', 'v3/ce-plus')
 $primarySubject = 'CN=PC Steward Release Signing'
 $timestampServer = 'http://timestamp.digicert.com'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot

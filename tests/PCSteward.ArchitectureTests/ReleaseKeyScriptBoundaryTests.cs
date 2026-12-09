@@ -94,7 +94,8 @@ public sealed class ReleaseKeyScriptBoundaryTests
         StringAssert.Contains(workflow, "persist-credentials: false");
         // Self-updater security review R3: a run on a tag (whose name GitHub reports as head_branch) or another branch fails first.
         // Mythos whole-app review MY-02: phase/4-beta is the only release branch; main does not exist and is not trusted.
-        StringAssert.Contains(workflow, "if ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta') { throw");
+        // Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): v3/ce-plus also builds, for signed VM test MSIs only.
+        StringAssert.Contains(workflow, "if ($env:REF_TYPE -cne 'branch' -or ($env:REF -cne 'refs/heads/phase/4-beta' -and $env:REF -cne 'refs/heads/v3/ce-plus')) { throw");
         Assert.IsFalse(workflow.Contains("refs/heads/main", StringComparison.Ordinal), "main is not a release branch");
         Assert.IsLessThan(workflow.IndexOf("uses: actions/checkout@", StringComparison.Ordinal), workflow.IndexOf("Refuse anything but the release branch", StringComparison.Ordinal));
         StringAssert.Contains(workflow, "run: pwsh -NoProfile -File ./scripts/Test-OwnerOnlyCandidateBuilderCI.ps1 -ReleasePayload");
@@ -119,7 +120,11 @@ public sealed class ReleaseKeyScriptBoundaryTests
         string release = Script("New-PCStewardRelease.ps1");
         StringAssert.Contains(release, "$repository = 'DanDG923/pc-steward'");
         StringAssert.Contains(release, "$workflowPath = '.github/workflows/release-payload.yml'");
-        StringAssert.Contains(release, "$allowedBranches = @('phase/4-beta')");
+        StringAssert.Contains(release, "$allowedBranches = @('phase/4-beta', 'v3/ce-plus')");
+        // A v3/ce-plus build can be signed for a VM test but never published: publishing still accepts phase/4-beta only.
+        StringAssert.Contains(Script("Publish-PCStewardRelease.ps1"), "$allowedBranches = @('phase/4-beta')\n");
+        string publish = File.ReadAllText(Path.Combine(FindRepositoryRoot(), ".github", "workflows", "publish-release.yml"));
+        Assert.IsFalse(publish.Contains("v3/ce-plus", StringComparison.Ordinal), "a V3 test build is never published");
         StringAssert.Contains(release, "if ($run.path -cne $workflowPath -or $run.event -cne 'workflow_dispatch')");
         StringAssert.Contains(release, "if ($run.status -cne 'completed' -or $run.conclusion -cne 'success')");
         StringAssert.Contains(release, "if ($zipHash -cne $expectedZip)");

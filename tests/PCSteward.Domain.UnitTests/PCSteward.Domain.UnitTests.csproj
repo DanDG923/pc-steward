@@ -6,4 +6,7 @@
     <PackageReference Include="MSTest.TestFramework" />
     <ProjectReference Include="../../src/PCSteward.Domain/PCSteward.Domain.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Accuracy/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

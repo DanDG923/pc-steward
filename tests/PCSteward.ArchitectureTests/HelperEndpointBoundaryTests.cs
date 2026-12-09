@@ -73,6 +73,7 @@ public sealed class HelperEndpointBoundaryTests
 
     private const string Bootstrap = "PCSteward.Execution.ReviewedHelperBootstrap";
     private const string SelfUpdateBootstrap = "PCSteward.Execution.SelfUpdateHelperBootstrap";
+    private const string CeSettingsFixBootstrap = "PCSteward.Execution.CeSettingsFixHelperBootstrap";
     private const string EntryPoint = "PCSteward.Execution.ElevatedHelperEntryPoint";
     private const string Verifier = "PCSteward.Execution.WindowsPeerIdentityVerifier";
     private const string CapabilityCheck = "PCSteward.Execution.HelperDeploymentCapabilityCheck";
@@ -96,6 +97,8 @@ public sealed class HelperEndpointBoundaryTests
         // token only for the install check's protection principal (its closure is reported under the bootstrap type).
         (SelfUpdateBootstrap, [Native + "IChocolateyHelperQualificationPort.OpenPeer", Native + "IChocolateyHelperQualificationPort.BeginItem",
             Native + "IChocolateyPeer.TryReadIdentity", Native + "IChocolateyHelperItem.RequesterCannotModify"]),
+        // ADR-037: the Cyber Essentials settings fix bootstrap applies the same peer checks and nothing else.
+        (CeSettingsFixBootstrap, [Native + "IChocolateyHelperQualificationPort.OpenPeer"]),
     ];
 
     [TestMethod]
@@ -172,17 +175,19 @@ public sealed class HelperEndpointBoundaryTests
             CollectionAssert.Contains(called, Native + member);
         CollectionAssert.DoesNotContain(called, Native + "IChocolateyHelperQualificationPort.OpenPeer", "OpenPeer belongs to the N4b bootstrap");
 
-        // The composition root constructs the port only in RunReviewedAsync and the self-update session root (ADR-032 r2 §6).
+        // The composition root constructs the port only in RunReviewedAsync, the self-update session root (ADR-032 r2 §6) and the
+        // settings fix session root (ADR-037).
         string[] constructing = [.. CompiledIlScanner.References(execution).Where(reference => reference.TargetType == NativePort)
             .Select(reference => reference.LogicalCaller + " -> " + reference.TargetMember).Distinct()];
-        CollectionAssert.AreEquivalent(new[] { EntryPoint + ".RunReviewedAsync -> .ctor", EntryPoint + ".RunSelfUpdateAsync -> .ctor" }, constructing);
+        CollectionAssert.AreEquivalent(new[] { EntryPoint + ".RunReviewedAsync -> .ctor", EntryPoint + ".RunSelfUpdateAsync -> .ctor",
+            EntryPoint + ".RunCeSettingsFixAsync -> .ctor" }, constructing);
 
         // Source: exactly the endpoint and the protocol-2 bootstrap name the Native namespace.
         string src = Path.Combine(CompiledIlScanner.FindRepositoryRoot(), "src", "PCSteward.Execution");
         string[] naming = [.. Sources(src).Where(path => File.ReadAllText(path).Contains("PCSteward.Provider.Chocolatey.Native", StringComparison.Ordinal))
             .Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
-        Assert.AreEqual("ReviewedHelperBootstrap.cs, ReviewedHelperEndpoint.cs, ReviewedHelperProbeBootstrap.cs, ReviewedHelperProbeEndpoint.cs, " +
-            "SelfUpdateHelperBootstrap.cs", string.Join(", ", naming));
+        Assert.AreEqual("CeSettingsFixHelperBootstrap.cs, ReviewedHelperBootstrap.cs, ReviewedHelperEndpoint.cs, ReviewedHelperProbeBootstrap.cs, " +
+            "ReviewedHelperProbeEndpoint.cs, SelfUpdateHelperBootstrap.cs", string.Join(", ", naming));
     }
 
     private static bool IsPermitted(CompiledIlScanner.IlReference reference)
@@ -381,6 +386,8 @@ public sealed class HelperEndpointBoundaryTests
             // check of its own install each construct the Desktop-role production reader.
             (Reader, ".ctor", "()", "PCSteward.Execution.SelfUpdateDesktopTransport..ctor", "()"),
             (Reader, ".ctor", "()", "PCSteward.Execution.SelfUpdateDesktopFiles.Evaluate", null),
+            // ADR-037: the Cyber Essentials settings fix launch (production constructor) holds the installed release the same way.
+            (Reader, ".ctor", "()", "PCSteward.Execution.CeSettingsFixDesktopTransport..ctor", "()"),
             // The host facts are constructed only from the running process; the record's copy constructor only by its clone.
             (Host, ".ctor", HostFacts, Host + ".TryResolve", null),
             (Host, ".ctor", "(" + Host + ")", Host + ".Clone", "()"),
