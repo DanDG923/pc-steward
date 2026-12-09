@@ -42,3 +42,15 @@ It never deletes a release, tag or branch. A draft at the wrong commit, or a lef
 Each attempt signs into its own new `release-<version>-<time>` folder under `%LOCALAPPDATA%\PCSteward-Release`, or under `-WorkRoot` if you give one. So running the same command again never meets a folder left by a failed attempt. The signed files stay there, and so does the checkout of a failed attempt.
 
 After a successful attempt the script removes its temporary checkouts. OneDrive marks the folders of git's record of a checkout (under `.git\worktrees`) read-only, and git cannot delete those, so the script clears that flag on the record's folders and lets `git worktree prune` finish. If anything is still left, it only warns: the release is already published.
+
+## A signed test build from `v3/ce-plus` (VM tests only)
+
+Owner decision 2026-12-09 (ADR-037 amendment 1 item 4): the settings fixes run only from the installed, signed PC Steward, so the VM run needs a signed MSI of the V3 branch. On `v3/ce-plus` only, `release-payload.yml` and `New-PCStewardRelease.ps1` also accept that branch. Its version ends in `-ce-plus-test`. Publishing still accepts `phase/4-beta` only (`Publish-PCStewardRelease.ps1`, `publish-release.yml`, and the app's own release check), so such a build can be signed but never published or offered as an update.
+
+1. On GitHub, open **Actions > Release payload > Run workflow** and choose branch `v3/ce-plus`. Wait for it to finish green. Download its `pc-steward-release-payload` artefact and note the run number in the run's address.
+2. In Windows PowerShell 5.1, not elevated, in a clone checked out at exactly that run's commit (`git checkout <commit>`):
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\New-PCStewardRelease.ps1 -PayloadZip <downloaded zip> -RunId <run number> -OutputRoot <a new folder>
+   ```
+   It checks the run and the payload, then asks for the YubiKey PIN and a touch per signature. It prints `PASS: signed PC Steward 0.1.22-ce-plus-test MSI at …`. Nothing is uploaded.
+3. Don't run `Start-PCStewardRelease.ps1` or `Publish-PCStewardRelease.ps1` for it. Copy the MSI into the test VM only, and install it there (`msiexec /i <msi>`, or double-click it). Don't install it on a PC you use.

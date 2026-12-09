@@ -16,7 +16,7 @@
 
 - A Windows 11 PC with Hyper-V (Windows 11 Pro or Enterprise), or VirtualBox 7 on any PC. About 70 GB of free disk and 8 GB of RAM.
 - A Windows 11 (24H2 or 25H2, Pro edition) installation ISO from Microsoft.
-- **From Dan:** the signed PC Steward MSI built from branch `v3/ce-plus`, with the commit it was built from and his install steps for it. Parts A and E don't need it; parts B, C and D do. (Settings fixes refuse to run from anything but the installed, signed PC Steward, so a copied folder or a debug build can't be used.)
+- **From Dan:** the signed test MSI of branch `v3/ce-plus` (its version ends in `-ce-plus-test`), made as in docs/release/RELEASING.md, "A signed test build from `v3/ce-plus`". Parts A and E don't need it; parts B, C and D do. (Settings fixes refuse to run from anything but the installed, signed PC Steward, so a copied folder or a debug build can't be used.)
 
 ## 1. Make the VM and take a checkpoint
 
@@ -40,7 +40,7 @@
 
 ## 2. Install PC Steward and take a checkpoint
 
-1. Start the VM, sign in as `Tester`, and install the MSI by Dan's steps.
+1. Start the VM, sign in as `Tester`, copy the MSI in, and install it: in an **admin** terminal, `msiexec /i <path to the MSI>` (or double-click it and approve the prompt).
 2. Start PC Steward from the Start menu. Open **Cyber Essentials** in the left menu. Wait for the check to finish.
 3. Screenshot the page. Write down the PC Steward version from **About**.
 4. Shut down and take a checkpoint named **pcsteward-installed**.
