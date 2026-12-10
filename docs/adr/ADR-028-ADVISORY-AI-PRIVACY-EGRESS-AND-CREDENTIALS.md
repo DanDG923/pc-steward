@@ -150,9 +150,9 @@ These are policy choices, not measurements. They cover the one supervised Task 7
 
 In the same spirit, the reservation prices the request as approved: the requested service tier and no prompt cache. A reply that departs from that contract is detected afterwards rather than reserved for. This covers another service tier, a cache write, cached input, an unknown usage counter, or background or conversation state. Its usage is never trusted, the whole reservation is kept, and paid requests pause for the owner's review (independent review F1, F2 and F5, recorded in `docs/review/TASK_90_TASK_70_AI_REMEDIATION.md` §6).
 
-## Addendum A3 (proposed 2026-12-08): Anthropic provider
+## Addendum A3 (accepted 2026-12-10): Anthropic provider
 
-Proposed in [ADR-038](ADR-038-AI-ASSISTED-VERSION-LOOKUP.md#proposed-adr-028-addendum-a3-anthropic-as-a-second-provider). Not accepted: no Anthropic model is reviewed and paid requests stay disabled.
+In [ADR-038](ADR-038-AI-ASSISTED-VERSION-LOOKUP.md#adr-028-addendum-a3-anthropic-as-a-second-provider-accepted-2026-12-10). Proposed 2026-12-08 and accepted by the owner on 2026-12-10: the Anthropic route and closed header set, a raw `HttpClient` transport instead of an SDK, and the byte-level token bound for Claude, checked against the reported usage on the first live request. Claude Opus 5.5 runs at high effort (owner, 2026-12-10).
 
 ## Reconsider when
 

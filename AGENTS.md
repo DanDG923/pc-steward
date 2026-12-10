@@ -13,6 +13,7 @@
 
 - Windows 11 x64, local-first, account-free MVP.
 - No drivers, firmware, Windows Update, registry cleaning, generic optimisation, arbitrary website search, download portals, mirrors, or unrestricted installer URLs.
+- Exception (ADR-038, accepted 2026-12-10): the owner-started AI version check may fetch one vendor page per app, only from a URL the owner saved or the app's own `URLUpdateInfo`/`URLInfoAbout`, under ADR-038 rules 3-8. Nothing is searched, no model-supplied URL is fetched, and a finding is never actionable.
 - WinGet is the only actionable update provider in the core MVP.
 - Never use `Win32_Product`.
 - Never execute a command string, executable path, package ID, or arguments obtained blindly from remote metadata or the database.

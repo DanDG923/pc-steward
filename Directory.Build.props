@@ -24,4 +24,12 @@
   <PropertyGroup Condition="'$(PCStewardAiFirstLiveTest)' == 'true'">
     <DefineConstants>$(DefineConstants);PCSTEWARD_AI_FIRST_LIVE_TEST</DefineConstants>
   </PropertyGroup>
+  <!--
+    ADR-038 "First use": the same test build with Claude Opus 5.5 (the AI version check's model) as its one reviewed model in
+    place of the Task 69 candidate. It takes effect only together with the property above, so it carries the same mark, the same
+    refusals and the same $1 envelope. Only the test build script sets it (its -Claude switch).
+  -->
+  <PropertyGroup Condition="'$(PCStewardAiFirstLiveTest)' == 'true' and '$(PCStewardAiFirstLiveTestClaude)' == 'true'">
+    <DefineConstants>$(DefineConstants);PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE</DefineConstants>
+  </PropertyGroup>
 </Project>

@@ -1,0 +1,67 @@
+# AI version check: host test on the owner's PC (Claude test build)
+
+**Purpose:** the first use of the AI check for outdated apps (ADR-038 rule 22 and 23): real Claude Opus 5.5 requests at high effort, on the owner's own "No update source" apps, inside the $1 first-live-test envelope. It records the hand-checked accuracy score, the output tokens each request used (thinking included), what it cost, and how the "Check apps with AI" section looks on Windows.
+
+**What it is not:** a release, an install, or a change to any app. The Claude test build can't update apps, change the scheduled check, clear or reset data, or update itself. Every finding is a note; nothing is installed or offered.
+
+**Before you start**
+
+- The pull request that adds the Claude test build is merged into `v3/ce-plus`.
+- An Anthropic API key from your own Console organisation (the individual one with the $200 monthly credits, not enrolled in any programme). A new key named, for example, "PC Steward test" makes it easy to revoke afterwards.
+- About 30 minutes, plus the time to look up a handful of versions by hand.
+
+## 1. Build the Claude test build (GitHub, about 15 minutes)
+
+1. GitHub → **Actions** → **AI first live test build** → **Run workflow**.
+2. **Use workflow from:** `v3/ce-plus`. **model:** `claude-opus-5-5`. Run it.
+3. When it finishes, note the run number and the line that starts `AI-TEST-BUILD model=claude-opus-5-5 commit=…` in the build log.
+4. Download the artifact **pc-steward-ai-first-live-test-claude** and unzip it to a folder of its own, for example `Desktop\pcsteward-claude-test`. It holds the app and `ai-first-live-test-manifest.json`.
+
+It is framework-dependent: if Windows asks for the .NET 10 Desktop Runtime, install that from Microsoft and start again.
+
+## 2. Start it and connect Claude
+
+1. Run `PCSteward.Desktop.exe` from that folder. The title bar says **AI test build, not a release**.
+2. Run a check for updates so the app list is current.
+3. **Settings → AI:** **Connect**, read the disclosure (it links Anthropic's retention page), paste the key.
+   - The "Has PC Steward made AI requests on this PC before?" question appears only at a first connection. Answer **No, never** only if that is true. "Yes, or I'm not sure" keeps the first live test closed (ADR-029), and the test can't go ahead on this app data.
+4. **Confirm prices** for `claude-opus-5-5`, copied from Anthropic's pricing page: input $4.00, cached input $0.20 (the "cache hits and refreshes" column), output $20.00 per million tokens (checked 2026-12-10; use the page if it has changed). PC Steward never asks for caching, so the cached price only has to be filled in. Tick that these are the prices your key's organisation pays. Prices last 24 hours.
+5. **Limits:** the defaults are fine ($0.25 per request, $200 a month). A lower monthly budget, such as $5, is a sensible extra guard for the test.
+
+## 3. Choose the hand-checked sample
+
+1. **Cyber Essentials → Check apps with AI.** Note the coverage line: how many "No update source" apps have a page PC Steward may read. Write it down; it answers the outside review's question about coverage.
+2. Pick up to **8** of those apps. Worst case is about 11 cents each, and the $1 test envelope is shared with any earlier AI test on this PC, so 8 leaves room. Real costs settle lower and free the rest of the envelope, so a second small run may fit later.
+3. For apps with no page, use **Save a page for an app…** with the maker's own download or release-notes page.
+4. **Before running**, look up each chosen app's latest stable version by hand on the maker's site and write it down. If you can't tell, write "can't tell": those apps are counted apart, not scored.
+
+## 4. Run it
+
+1. **Prepare a check…** Read the preview: one line per app (name as sent, page, size, worst case), each expandable to the exact bytes, and the run's worst case against its cap. Apps not sent are listed with the reason.
+2. Approve. The run sends exactly those requests, one at a time.
+3. Each result shows the verdict, Claude's quote, the page and date, and **"N output tokens used, thinking included."** A reply that used the whole limit says "Claude used its whole output limit (thinking included) before it answered".
+
+## 5. Record
+
+For each app:
+
+| App | Your hand-checked version | PC Steward's result (newer / matches / unknown, and the reason) | Claude's quote | Output tokens | Score (agree / disagree / unknown / can't tell) |
+|---|---|---|---|---|---|
+
+Then:
+
+- Totals: agree, disagree, unknown, can't tell; how many ran out of output.
+- **Settings → AI** spending for the run, and the same day's usage in the Anthropic Console as a cross-check.
+- A screenshot of the "Check apps with AI" section (its first look on Windows) and of the preview.
+- The run number and `AI-TEST-BUILD` line from step 1.
+
+## 6. Tidy up
+
+1. **Settings → AI → Disconnect**, which removes the key from Windows Credential Manager. Check it says the key was removed.
+2. Close the test build and delete its folder.
+3. Revoke the test key in the Anthropic Console if you won't use it again.
+
+## What happens next
+
+- If high effort often uses the whole 2,048 tokens, the choice is yours: a lower effort, or wider byte bounds so a larger limit fits (ADR-038 rule 19).
+- The WinGet shadow sample (apps WinGet already knows, scored against WinGet's version) needs a shadow run that is still to build. With both scores recorded, ending first-live-test mode for Claude, so ordinary builds can send, is a separate decision for you.

@@ -10,11 +10,11 @@ using PCSteward.Storage;
 namespace PCSteward.Desktop;
 
 /// <summary>
-/// FR-AIV-01–10 (ADR-038, Proposed): "Check apps with AI" on the Cyber Essentials page, for apps no update source knows. The section
+/// FR-AIV-01–10 (ADR-038): "Check apps with AI" on the Cyber Essentials page, for apps no update source knows. The section
 /// shows how many of them have a page PC Steward may read, lets the owner save a page for an app, and lists the newest stored
 /// findings, which are notes only: they never change a check's result or offer an update. A run is two owner steps: the preview
 /// (pages fetched, exact requests built, nothing sent) and approving it, which sends exactly those requests. In a build without a
-/// reviewed model for the check (every build until ADR-038 is accepted) the run button is disabled and says why; nothing is fetched.
+/// reviewed model for the check (every build but the Claude AI test build, until the owner ends its first-live-test mode) the run button is disabled and says why; nothing is fetched.
 /// </summary>
 public sealed partial class MainWindow
 {

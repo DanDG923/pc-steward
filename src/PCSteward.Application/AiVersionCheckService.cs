@@ -23,7 +23,7 @@ public enum AiVersionCheckBlock
 {
     None,
 
-    /// <summary>This build offers no reviewed model for the check (until ADR-038 is accepted and a Claude profile reviewed).</summary>
+    /// <summary>This build offers no reviewed model for the check (every build but the Claude AI test build, for now).</summary>
     NotInThisBuild,
     NoApps,
     NotConnected,
@@ -57,7 +57,7 @@ public sealed record AiVersionCheckRunParts(
 /// FR-AIV-01–10 (ADR-038): the AI check's one service for the desktop page. Loading reads the apps' own addresses, the saved pages
 /// and the stored findings, and nothing else. A run is two owner steps: <see cref="PrepareAsync"/> fetches the pages and builds the
 /// exact requests (nothing reaches a model), and <see cref="RunAsync"/> sends exactly the preview the owner approved and saves the
-/// findings. Without <see cref="AiVersionCheckRunParts"/> (every build until ADR-038 is accepted) nothing is fetched or sent: the
+/// findings. Without <see cref="AiVersionCheckRunParts"/> (every build but the Claude AI test build, for now) nothing is fetched or sent: the
 /// owner can still save pages and read stored findings.
 /// <para>
 /// The caller holds the common data gate around each call that touches the database: a read lease for

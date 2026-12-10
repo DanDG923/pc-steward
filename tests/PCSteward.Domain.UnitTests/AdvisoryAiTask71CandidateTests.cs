@@ -43,11 +43,18 @@ public sealed class AdvisoryAiTask71CandidateTests
     {
 #if PCSTEWARD_AI_FIRST_LIVE_TEST
         Assert.IsTrue(AdvisoryAiFirstLiveTestBuild.IsTestBuild);
-        CollectionAssert.AreEqual(new[] { Candidate }, AdvisoryAiModelProfiles.Reviewed.ToArray());
+#if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
+        // ADR-038 "First use": the Claude variant reviews Claude Opus 5.5 in place of the candidate.
+        Assert.AreSame(AiVersionLookupModels.ClaudeOpus55Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
+#else
+        Assert.AreSame(Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
+#endif
+        CollectionAssert.AreEqual(new[] { AdvisoryAiFirstLiveTestBuild.TestModel }, AdvisoryAiModelProfiles.Reviewed.ToArray());
         Assert.AreEqual(AdvisoryAiPaidRequestMode.FirstLiveTest, AdvisoryAiBuildPolicy.PaidRequests);
         Assert.IsNotNull(typeof(AdvisoryAiFirstLiveTestBuild).Assembly.GetType("PCSteward.Domain." + AdvisoryAiFirstLiveTestBuild.BuildMarkTypeName));
 #else
         Assert.IsFalse(AdvisoryAiFirstLiveTestBuild.IsTestBuild);
+        Assert.AreSame(Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
         Assert.AreEqual(0, AdvisoryAiModelProfiles.Reviewed.Count, "an ordinary or release build reviews no model");
         Assert.AreEqual(AdvisoryAiPaidRequestMode.Disabled, AdvisoryAiBuildPolicy.PaidRequests);
         Assert.IsNull(typeof(AdvisoryAiFirstLiveTestBuild).Assembly.GetType("PCSteward.Domain." + AdvisoryAiFirstLiveTestBuild.BuildMarkTypeName));

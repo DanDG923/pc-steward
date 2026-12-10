@@ -107,7 +107,7 @@ public sealed class AiVersionLookupBoundaryTests
     }
 
     [TestMethod]
-    [Description("FR-AIV-08 (ADR-038, Proposed): the desktop composes the page fetcher, the Claude transport and the ledgered client only when this build has a reviewed Anthropic model, and the page never reaches an update job, a mapping or the network itself.")]
+    [Description("FR-AIV-08 (ADR-038): the desktop composes the page fetcher, the Claude transport and the ledgered client only when this build has a reviewed Anthropic model, and the page never reaches an update job, a mapping or the network itself.")]
     public void TheDesktopFetchesAndSendsOnlyWhenABuildHasAReviewedModelForTheCheck()
     {
         string app = Source("PCSteward.Desktop", "App.xaml.cs");
