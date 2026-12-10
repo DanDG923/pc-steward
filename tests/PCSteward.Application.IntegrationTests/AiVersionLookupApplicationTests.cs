@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using PCSteward.AdvisoryAi.Windows;
 using PCSteward.Domain;
+using PCSteward.Persistence.Sqlite;
 
 namespace PCSteward.Application.IntegrationTests;
 
@@ -16,6 +17,8 @@ public sealed class AiVersionLookupApplicationTests
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 21, 0, 0, TimeSpan.Zero);
     private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus55Candidate;
     private static readonly AdvisoryAiTariff Tariff = new(1, "claude-opus-5-5", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
+    private static readonly string[] ExpectedNotSent = ["Blank Tool: Its page shows no version number.", "No Page App: The app names no web page, and you haven't saved one."];
+    private static readonly string[] ExpectedResultOrder = ["Beta Tool", "Alpha", "Gamma"];
     private static readonly string[] ProfileHeaders = ["Authorization", "anthropic-version", "Accept", "User-Agent", "Content-Type", "Content-Length"];
 
     // ---- The workflow ----
@@ -45,6 +48,8 @@ public sealed class AiVersionLookupApplicationTests
         Assert.IsFalse(finding.IsActionable);
         Assert.AreEqual(1, model.Calls);
         CollectionAssert.AreEqual(preview.Plan.Included[0].Request.Body.ToArray(), model.Requests[0].Body.ToArray(), "Exactly the approved bytes are asked.");
+        Assert.AreEqual(Tariff, preview.Tariff);
+        Assert.AreEqual(new AiVersionApprovedCost(Tariff, preview.Plan.Included[0].WorstCase), model.Approved[0], "Each request is asked at the price the preview showed.");
     }
 
     [TestMethod]
@@ -204,13 +209,96 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionLookupRequest request = Request();
         FakeNetwork network = new(_ => throw new AssertFailedException("Nothing may be sent."));
         FakeKeys keys = new();
-        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await Client(keys, network, AdvisoryAiPaidRequestMode.Disabled, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
-        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, []).AskAsync(request, CancellationToken.None)).Outcome);
-        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await AskAsync(keys, network, AdvisoryAiPaidRequestMode.Disabled, [Claude], request)).Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await AskAsync(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [], request)).Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await AskAsync(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request)).Outcome);
         Assert.AreEqual(0, network.Requests.Count);
         Assert.AreEqual(0, keys.Reads, "The key is not even read while sending is off.");
         Assert.IsEmpty(AdvisoryAiModelProfiles.Reviewed.Where(model => model.Provider == AdvisoryAiProviderId.Anthropic).ToList(),
             "No Anthropic model is reviewed in this build, so the production client sends nothing.");
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-06")]
+    public async Task EachRequestIsReservedClaimedAndSettledInTheSpendingLedger()
+    {
+        AiVersionLookupRequest request = Request();
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
+        FakeNetwork answered = new(_ => Respond(HttpStatusCode.OK, """
+            {"id":"msg_10","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"{\"result\":\"unknown\"}"}],
+             "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":60}}
+            """, "application/json"));
+
+        Assert.AreEqual(AiVersionModelOutcome.Answered, (await ledger.Client(new FakeKeys(), answered, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None)).Outcome);
+        AdvisoryAiSpendingSummary afterAnswer = await ledger.SummaryAsync();
+        // 1,500 input tokens at $4 and 60 output at $20 per million: 6,000 + 1,200 micro-USD, settled from the reported usage.
+        Assert.AreEqual(7_200, afterAnswer.Settled.Value);
+        Assert.AreEqual(0, afterAnswer.Outstanding.Value);
+
+        // A reply that never arrives keeps the whole reservation: the provider may have charged for it.
+        FakeNetwork timedOut = new(_ => throw new TaskCanceledException("timed out"));
+        Assert.AreEqual(AiVersionModelOutcome.Failed, (await ledger.Client(new FakeKeys(), timedOut, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None)).Outcome);
+        AdvisoryAiSpendingSummary afterTimeout = await ledger.SummaryAsync();
+        Assert.AreEqual(AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, await ledger.Store.GetLatestTariffAsync(Claude.ModelId, Claude.ServiceTier, CancellationToken.None) ?? throw new AssertFailedException("prices")).Value,
+            afterTimeout.Settled.Value + afterTimeout.Outstanding.Value - afterAnswer.Settled.Value);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-06")]
+    public async Task NothingIsSentWhenTheLedgerRefusesOrAIIsDisconnected()
+    {
+        AiVersionLookupRequest request = Request();
+        FakeNetwork network = new(_ => throw new AssertFailedException("Nothing may be sent."));
+
+        await using (LedgerFixture capped = await LedgerFixture.CreateReadyAsync())
+        {
+            AdvisoryAiSettings settings = await capped.Store.GetSettingsAsync(CancellationToken.None);
+            Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await capped.Store.SaveLimitsAsync(settings.Limits with { RequestCap = new(1) }, settings.SettingsVersion, CancellationToken.None));
+            FakeKeys keys = new();
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await capped.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, capped.ApprovedFor(request), CancellationToken.None)).Outcome);
+            Assert.AreEqual(0, keys.Reads, "A request over the owner's cap is refused before the key is read.");
+        }
+
+        await using (LedgerFixture disconnected = await LedgerFixture.CreateReadyAsync())
+        {
+            Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await disconnected.Store.SetConnectedAsync(false, Now, CancellationToken.None));
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await disconnected.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, disconnected.ApprovedFor(request), CancellationToken.None)).Outcome);
+        }
+
+        await using (LedgerFixture noKey = await LedgerFixture.CreateReadyAsync())
+        {
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await noKey.Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, noKey.ApprovedFor(request), CancellationToken.None)).Outcome);
+            AdvisoryAiSpendingSummary summary = await noKey.SummaryAsync();
+            Assert.AreEqual(0, summary.Settled.Value + summary.Outstanding.Value, "With no key the reservation is released.");
+        }
+        Assert.IsEmpty(network.Requests);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ARequestIsNeverRepricedAfterThePreviewWasApproved()
+    {
+        AiVersionLookupRequest request = Request();
+        FakeNetwork network = new(_ => throw new AssertFailedException("Nothing may be sent."));
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
+        AiVersionApprovedCost approved = ledger.ApprovedFor(request);
+
+        // The owner confirms higher prices after approving the run preview: the approved request is not sent at the new prices.
+        AdvisoryAiTariff higher = await ledger.Store.ConfirmTariffAsync(ledger.Rates with { Version = 0, OutputPerMillion = new(40_000_000), ConfirmedAtUtc = Now.AddMinutes(1) },
+            CancellationToken.None) ?? throw new AssertFailedException("The new prices were not confirmed.");
+        Assert.AreNotEqual(ledger.Rates.Version, higher.Version);
+        FakeKeys keys = new();
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await ledger.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, approved, CancellationToken.None)).Outcome);
+
+        // Nor is a request whose worst case no longer matches the one the owner saw, even at the current prices.
+        AiVersionApprovedCost cheaper = new(higher, approved.WorstCase);
+        Assert.AreEqual(AiVersionModelOutcome.NotSent, (await ledger.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, cheaper, CancellationToken.None)).Outcome);
+
+        AdvisoryAiSpendingSummary summary = await ledger.SummaryAsync();
+        Assert.AreEqual(0, summary.Settled.Value + summary.Outstanding.Value, "Nothing is reserved for a request that needs a fresh preview.");
+        Assert.AreEqual(0, keys.Reads, "The key is not read either.");
+        Assert.IsEmpty(network.Requests);
     }
 
     [TestMethod]
@@ -222,7 +310,7 @@ public sealed class AiVersionLookupApplicationTests
             {"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"{\"result\":\"unknown\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":60}}
             """, "application/json"));
-        AiVersionModelReply reply = await Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None);
+        AiVersionModelReply reply = await AskAsync(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);
 
         Assert.AreEqual(AiVersionModelOutcome.Answered, reply.Outcome);
         Assert.AreEqual("{\"result\":\"unknown\"}", reply.AnswerText);
@@ -241,7 +329,7 @@ public sealed class AiVersionLookupApplicationTests
     {
         AiVersionLookupRequest request = Request();
         async Task<AiVersionModelOutcome> Ask(Func<HttpRequestMessage, HttpResponseMessage> respond) =>
-            (await Client(new FakeKeys(), new FakeNetwork(respond), AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None)).Outcome;
+            (await AskAsync(new FakeKeys(), new FakeNetwork(respond), AdvisoryAiPaidRequestMode.Ordinary, [Claude], request)).Outcome;
         Assert.AreEqual(AiVersionModelOutcome.Failed, await Ask(_ => Redirect("https://api.anthropic.com/v1/other")));
         Assert.AreEqual(AiVersionModelOutcome.Failed, await Ask(_ => Respond(HttpStatusCode.TooManyRequests, "{}", "application/json")));
         Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, await Ask(_ => Respond(HttpStatusCode.OK,
@@ -319,6 +407,63 @@ public sealed class AiVersionLookupApplicationTests
 
     [TestMethod]
     [TestCategory("FR-AIV-08")]
+    public async Task ThePreviewSaysWhatWillBeSentWhatItMayCostAndWhyTheRestWont()
+    {
+        FakePages pages = new(new()
+        {
+            ["https://editor.example.com/download"] = Page("<h1>Example Editor 1.4.2 is the latest release</h1><p>Example Editor 1.4.1</p>"),
+            ["https://blank.example.com/"] = Page("<h1>Welcome</h1>"),
+        });
+        AiVersionCandidateApp[] candidates = [new("editor", "Example Editor", "Example Ltd", "1.3.0"), new("blank", "Blank Tool", null, "2.0"), new("none", "No Page App", null, "1.0")];
+        AiVersionDeclaredUrls[] declared = [new("editor", "https://editor.example.com/download?licence=ABC-123", null), new("blank", "https://blank.example.com/", null)];
+        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared, new Dictionary<string, string>());
+        AiVersionRunPreview preview = await new AiVersionLookupWorkflow(pages, new FakeModel(_ => null), () => Now)
+            .PrepareAsync(apps, Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+        Dictionary<string, string> names = candidates.ToDictionary(app => app.StableProductKey, app => app.DisplayName);
+
+        AiVersionPreviewView view = AiVersionCheckPresentation.Preview(preview, AiVersionLookupApps.Coverage([.. apps]), names);
+
+        Assert.IsTrue(view.CanSend);
+        Assert.AreEqual("1 app will be sent to claude-opus-5-5.", view.Heading);
+        StringAssert.StartsWith(view.Cost, "Worst case for this run: " + preview.Plan.WorstCase.ToDollarString() + " of your $2.00 cap.");
+        Assert.AreEqual("Of 3 apps no update source knows, 2 have a page PC Steward may read (2 named by the app itself, 0 you saved).", view.Coverage);
+        AiVersionPreviewRow row = view.ToSend.Single();
+        Assert.AreEqual("Example Editor", row.AppName);
+        Assert.AreEqual("editor.example.com, the app's own update page (the part after \"?\" was left off)", row.Page);
+        StringAssert.StartsWith(row.Detail, "Sent as \"Example Editor\" with 2 short extracts from the page");
+        CollectionAssert.AreEqual(ExpectedNotSent, view.NotSent.Select(notSent => notSent.AppName + ": " + notSent.Why).ToArray());
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void ResultsPutNewerVersionsFirstAndShowTheirEvidence()
+    {
+        AiVersionPageEvidence page = new(new(new Uri("https://www.example.com/download"), AiVersionSourceOrigin.AppUpdateInfoUrl), new Uri("https://www.example.com/download"), Now, 200, new string('a', 64));
+        AiVersionFinding newer = new("b", AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "1.0", "2.0", "Beta Tool 2.0", AiVersionSourceOrigin.AppUpdateInfoUrl,
+            page.Source.Url, page.FinalUrl, Now, 200, page.Sha256Hex, Claude.ModelId, Now) { ReadBy = AiVersionReadMethod.ModelQuote };
+        AiVersionFinding match = newer with { StableProductKey = "a", Verdict = AiVersionVerdict.MatchesVendorPage, InstalledVersion = "2.0" };
+        AiVersionFinding unknown = AiVersionFinding.UnknownFor("c", AiVersionReason.QuoteNotOnPage, "1.0", Now);
+        Dictionary<string, string> names = new() { ["a"] = "Alpha", ["b"] = "Beta Tool", ["c"] = "Gamma" };
+
+        IReadOnlyList<AiVersionResultRow> rows = AiVersionCheckPresentation.Results([unknown, match, newer], names);
+
+        CollectionAssert.AreEqual(ExpectedResultOrder, rows.Select(row => row.AppName).ToArray());
+        Assert.AreEqual("The page shows 2.0; 1.0 is installed. Check the maker's site and update it yourself.", rows[0].Result);
+        Assert.AreEqual("www.example.com (the app's own update page), 8 Dec 2026: Claude quoted \"Beta Tool 2.0\".", rows[0].Evidence);
+        Assert.AreEqual("Claude quoted text that isn't on the page, so it was ignored.", rows[2].Result);
+        Assert.IsNull(rows[2].Evidence);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-03")]
+    public void EveryReasonHasPlainWords()
+    {
+        foreach (AiVersionReason reason in Enum.GetValues<AiVersionReason>())
+            Assert.AreNotEqual("Unknown.", AiVersionCheckPresentation.ReasonText(reason), reason.ToString());
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-08")]
     public async Task ThePreviewHasAShortLinePerAppAndSaysWhenAnInstallerQueryWasDropped()
     {
         FakePages pages = new(new()
@@ -354,7 +499,7 @@ public sealed class AiVersionLookupApplicationTests
                         {"type":"text","text":"{\"result\":\"found\",\"version\":\"2.0.0\",\"quote\":\"Example App 2.0.0\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":412}}
             """, "application/json"));
-        AiVersionModelReply reply = await Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None);
+        AiVersionModelReply reply = await AskAsync(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);
         Assert.AreEqual(AiVersionModelOutcome.Answered, reply.Outcome);
         Assert.AreEqual("{\"result\":\"found\",\"version\":\"2.0.0\",\"quote\":\"Example App 2.0.0\"}", reply.AnswerText);
         Assert.AreEqual(412, reply.OutputTokens);
@@ -364,7 +509,7 @@ public sealed class AiVersionLookupApplicationTests
             {"id":"msg_03","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"","signature":"s"}],
              "stop_reason":"max_tokens","usage":{"input_tokens":1500,"output_tokens":1024}}
             """, "application/json"));
-        AiVersionModelReply stopped = await Client(new FakeKeys(), cutOff, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, CancellationToken.None);
+        AiVersionModelReply stopped = await AskAsync(new FakeKeys(), cutOff, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);
         Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, stopped.Outcome);
         Assert.AreEqual(1024, stopped.OutputTokens);
     }
@@ -399,8 +544,56 @@ public sealed class AiVersionLookupApplicationTests
         return request!;
     }
 
-    private static AnthropicVersionLookupClient Client(FakeKeys keys, FakeNetwork network, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed) =>
-        new(keys, mode, reviewed, () => network, TimeSpan.FromSeconds(5));
+    /// <summary>One request through the ledgered client and the real Claude transport, against a fresh connected ledger.</summary>
+    private static async Task<AiVersionModelReply> AskAsync(FakeKeys keys, FakeNetwork network, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed,
+        AiVersionLookupRequest request)
+    {
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
+        return await ledger.Client(keys, network, mode, reviewed).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The real SQLite ledger, connected, with Claude's prices confirmed and no prior use declared: the state a first paid request needs.
+    /// </summary>
+    private sealed class LedgerFixture : IAsyncDisposable
+    {
+        private static readonly AdvisoryAiTariff ClaudeRates = new(0, Claude.ModelId, Claude.ServiceTier, new(4_000_000), new(400_000), new(20_000_000), Now);
+        private readonly string path;
+        private DateTimeOffset clock = Now.AddMinutes(1);
+
+        private LedgerFixture(string path, SqliteDatabase store, AdvisoryAiTariff rates) { this.path = path; Store = store; Rates = rates; }
+
+        public SqliteDatabase Store { get; }
+
+        /// <summary>The tariff as the store confirmed it (with its stored version): the prices a run preview would be approved at.</summary>
+        public AdvisoryAiTariff Rates { get; }
+
+        /// <summary>The price a run preview made now would approve for <paramref name="request"/>.</summary>
+        public AiVersionApprovedCost ApprovedFor(AiVersionLookupRequest request) =>
+            new(Rates, AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, Rates));
+
+        public static async Task<LedgerFixture> CreateReadyAsync()
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"pcsteward-aiv-ledger-{Guid.NewGuid():N}.db");
+            SqliteDatabase store = new(path);
+            await store.MigrateAsync(CancellationToken.None);
+            await store.SetConnectedAsync(true, Now, CancellationToken.None);
+            AdvisoryAiTariff rates = await store.ConfirmTariffAsync(ClaudeRates, CancellationToken.None) ?? throw new AssertFailedException("The prices were not confirmed.");
+            await store.DeclareContinuityAsync(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, CancellationToken.None);
+            return new(path, store, rates);
+        }
+
+        public AiVersionLedgeredModelClient Client(FakeKeys keys, FakeNetwork network, AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed) =>
+            new(Store, Store, keys, new AnthropicVersionLookupClient(mode, reviewed, () => network, TimeSpan.FromSeconds(5)), reviewed, mode, () => clock = clock.AddSeconds(1));
+
+        public Task<AdvisoryAiSpendingSummary> SummaryAsync() => Store.GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None);
+
+        public ValueTask DisposeAsync()
+        {
+            foreach (string suffix in new[] { "", "-wal", "-shm" }) File.Delete(path + suffix);
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private static HttpResponseMessage Respond(HttpStatusCode status, string body, string mediaType)
     {
@@ -438,9 +631,12 @@ public sealed class AiVersionLookupApplicationTests
 
         public List<AiVersionLookupRequest> Requests { get; } = [];
 
-        public Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken)
+        public List<AiVersionApprovedCost> Approved { get; } = [];
+
+        public Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, AiVersionApprovedCost approved, CancellationToken cancellationToken)
         {
             Requests.Add(request);
+            Approved.Add(approved);
             return Task.FromResult(reply?.Invoke() ?? new AiVersionModelReply(AiVersionModelOutcome.Answered, answer(request)));
         }
     }

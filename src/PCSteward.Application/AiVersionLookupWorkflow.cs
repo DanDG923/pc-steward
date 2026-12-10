@@ -66,8 +66,18 @@ public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? 
 /// </summary>
 public interface IAiVersionModelClient
 {
-    Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, CancellationToken cancellationToken);
+    /// <summary>
+    /// Sends <paramref name="request"/> only at the price the owner approved: when the confirmed tariff has changed since the run
+    /// preview, or the request's worst case is no longer <paramref name="approved"/>'s, it is NotSent and a fresh preview is needed.
+    /// </summary>
+    Task<AiVersionModelReply> AskAsync(AiVersionLookupRequest request, AiVersionApprovedCost approved, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// FR-AIV-08 (ADR-038 rule 17; ADR-029): the price one request was approved at in the run preview: the exact confirmed tariff the
+/// preview was priced with, and that request's worst case under it. Dispatch never reprices an approved request.
+/// </summary>
+public sealed record AiVersionApprovedCost(AdvisoryAiTariff Tariff, MicroUsd WorstCase);
 
 /// <summary>
 /// Outside review item 9 (ADR-038 rule 11): the AI-phrase filter is a filter, not a security boundary. A phrase list is easy to
@@ -84,10 +94,12 @@ public sealed record AiVersionLookupApp(string StableProductKey, string DisplayN
 /// <summary>
 /// FR-AIV-08 (ADR-038 rule 17): what the owner reviews before anything is sent: each request's exact body and worst case, the run's
 /// worst case and cap, the apps left out over the cap, and the apps already settled without asking a model (no source, a refused or
-/// failed fetch, text aimed at AI, no version on the page). Approving it approves these bytes only.
+/// failed fetch, text aimed at AI, no version on the page). Approving it approves these bytes only, at <see cref="Tariff"/>'s prices: if
+/// the owner confirms another tariff before the run, every request is NotSent and the run needs a fresh preview.
 /// </summary>
 public sealed record AiVersionRunPreview(
     AdvisoryAiModelProfile Model,
+    AdvisoryAiTariff Tariff,
     AiVersionRunPlan Plan,
     IReadOnlyDictionary<string, AiVersionPageEvidence> Pages,
     IReadOnlyDictionary<string, string?> InstalledVersions,
@@ -233,7 +245,7 @@ public sealed class AiVersionLookupWorkflow
                 HttpStatus = page.HttpStatus, PageSha256 = page.Sha256Hex
             });
         }
-        return new(chosenModel, plan, evidence, installed, settled);
+        return new(chosenModel, tariff, plan, evidence, installed, settled);
     }
 
     /// <summary>
@@ -263,7 +275,7 @@ public sealed class AiVersionLookupWorkflow
             AiVersionModelReply reply;
             try
             {
-                reply = await model.AskAsync(request, cancellationToken).ConfigureAwait(false);
+                reply = await model.AskAsync(request, new(preview.Tariff, planned.WorstCase), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

@@ -18,14 +18,13 @@ internal sealed class ScheduledRegistryInventoryProvider : ILocalInventoryProvid
         RegistryInventoryResult result = provider.ReadAll(cancellationToken); List<CanonicalProduct> products = []; List<InstallationInstance> instances = []; List<RawProviderRecord> raw = [];
         foreach (RegistryInventoryRecord record in result.Records.Where(record => !string.IsNullOrWhiteSpace(record.DisplayName)))
         {
-            cancellationToken.ThrowIfCancellationRequested(); Guid productId = StableGuid($"{record.Provider}|{record.KeyName}|{record.Scope}|{record.Architecture}");
+            cancellationToken.ThrowIfCancellationRequested(); Guid productId = RegistryInventoryIdentity.ProductId(record.Provider, record.KeyName, record.Scope, record.Architecture);
             products.Add(new CanonicalProduct(productId, productId.ToString("N"), record.DisplayName!));
-            instances.Add(new InstallationInstance(StableGuid($"instance|{record.Provider}|{record.KeyName}|{record.Scope}|{record.Architecture}"), productId, record.Provider, record.KeyName, record.DisplayVersion, record.Scope, record.Architecture, record.Publisher, record.InstallDate, null, null, "Application"));
+            instances.Add(new InstallationInstance(RegistryInventoryIdentity.InstanceId(record.Provider, record.KeyName, record.Scope, record.Architecture), productId, record.Provider, record.KeyName, record.DisplayVersion, record.Scope, record.Architecture, record.Publisher, record.InstallDate, null, null, "Application"));
             raw.Add(new RawProviderRecord(Guid.NewGuid(), Guid.Empty, record.Provider, record.KeyName, $"name={record.DisplayName};version={record.DisplayVersion};publisher={record.Publisher};scope={record.Scope};architecture={record.Architecture}"));
         }
         return new ProviderScanResult(products, instances, raw, result.Warnings);
     }, cancellationToken);
-    private static Guid StableGuid(string value) => new(SHA256.HashData(Encoding.UTF8.GetBytes(value)).AsSpan(0, 16));
 }
 
 internal sealed class ScheduledMsixInventoryProvider(Func<bool> isEnabled) : ILocalInventoryProvider

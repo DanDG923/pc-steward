@@ -126,6 +126,8 @@ public sealed partial class MainWindow
                     AddCyberEssentialsPatchClock(panel, waiting, clockAt);
             }
 
+            // FR-AIV-10: the AI page check for apps no update source knows; its findings are notes that never change a result.
+            AddAiVersionCheckSection(panel);
             if (ceScan is { } scan) AddCyberEssentialsScanComparison(panel, scan);
             Button import = StewardVisuals.ActionButton(CeScanReportParser.ImportLabel, CeScanReportParser.ImportHelp);
             import.IsEnabled = !ceFixing && !ceChecking;
@@ -206,6 +208,8 @@ public sealed partial class MainWindow
             ceChecking = false;
         }
 
+        // FR-AIV-01: the AI check's apps follow the latest scan, so its section is read again with each check (local reads only).
+        if (!ceCheckFailed) await LoadAiVersionCheckAsync();
         if (!windowClosed && navigation.Current == ShellPage.CyberEssentials) Render();
     }
 
@@ -356,7 +360,7 @@ public sealed partial class MainWindow
         }
 
         CeEvidenceReport report = CeEvidenceReportBuilder.Build(
-            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan, ceAppCoverageFacts),
+            new(Environment.MachineName, ProductVersion(), ceWindows, checkedAt, results, ceOutstandingUpdates, [.. ceFixLog], ceInstalledApps, ceScan, ceAppCoverageFacts, AiVersionFindings: aiVersionState?.Findings),
             CultureInfo.CurrentCulture, TimeZoneInfo.Local);
         FileSavePicker picker = new() { SuggestedFileName = Path.GetFileNameWithoutExtension(report.SuggestedFileName) };
         picker.FileTypeChoices.Add("Web page", [".html"]);
@@ -486,7 +490,7 @@ public sealed partial class MainWindow
     /// <summary>FR-CE-04: installed apps from the latest scan, for the end-of-support list and the apps to confirm; null before the first scan.</summary>
     private IReadOnlyList<CeInstalledApp>? CyberEssentialsInstalledApps() =>
         viewModel.LastScanAt is null && viewModel.AllRows.Count == 0 ? null : [.. viewModel.AllRows.Select(row => new CeInstalledApp(row.Name, string.IsNullOrWhiteSpace(row.Version) ? null : row.Version,
-            CeReadinessPresenter.LacksUpdateEvidence(row.Status)))];
+            CeReadinessPresenter.LacksUpdateEvidence(row.Status)) { StableProductKey = row.StableProductKey })];
 
     /// <summary>FR-CE-04: the 14-day clock under Security update management, most urgent first.</summary>
     private void AddCyberEssentialsPatchClock(StackPanel panel, IReadOnlyList<CeOutstandingUpdate> waiting, DateTimeOffset now)

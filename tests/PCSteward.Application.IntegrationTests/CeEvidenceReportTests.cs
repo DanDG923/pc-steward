@@ -66,6 +66,42 @@ public sealed class CeEvidenceReportTests
     }
 
     [TestMethod]
+    [TestCategory("FR-AIV-10")]
+    public void AiPageCheckFindingsAreNotesThatLeaveTheResultAtConfirm()
+    {
+        CeInstalledApp[] apps =
+        [
+            new("Acme <Editor>", "2.0", NoUpdateSource: true) { StableProductKey = "editor" },
+            new("Viewer", "3.1", NoUpdateSource: true) { StableProductKey = "viewer" },
+            new("Old Tool", "1.0", NoUpdateSource: true) { StableProductKey = "tool" },
+        ];
+        AiVersionFinding[] findings =
+        [
+            Finding("editor", AiVersionVerdict.NewerVersionFound, "2.0", "2.1"),
+            Finding("viewer", AiVersionVerdict.MatchesVendorPage, "3.1", "3.1"),
+            Finding("tool", AiVersionVerdict.NewerVersionFound, "0.9", "1.2"),
+        ];
+        CeEvidenceInput without = Input(updates: []) with { InstalledApps = apps };
+        CeEvidenceInput withFindings = without with { AiVersionFindings = findings };
+
+        string html = CeEvidenceReportBuilder.Build(withFindings, British, TimeZoneInfo.Utc).Html;
+
+        StringAssert.Contains(html, "What the AI page check found");
+        StringAssert.Contains(html, "<li>Acme &lt;Editor&gt;: a page the app itself declared (www.example.com, read by AI from a quote on the page, 8 Dec 2026) shows 2.1; 2.0 is installed. Confirm: age unknown.</li>");
+        StringAssert.Contains(html, "<li>Viewer 3.1 matches a page the app itself declared");
+        Assert.IsFalse(html.Contains("shows 1.2", StringComparison.Ordinal), "A finding made for another installed version isn't shown.");
+        Assert.AreEqual(CeCheckOutcome.Review,
+            CeReadinessRules.Evaluate(new CeDeviceFacts { AutoPlay = new(null, null, null), LockoutThreshold = 10, OutstandingAppUpdates = [], InstalledApps = apps }, CheckedAt)
+                .Single(result => result.Id == CeCheckId.AppUpdatesInstalled).Outcome,
+            "The check itself never sees a finding: the apps stay Confirm.");
+        Assert.IsFalse(CeEvidenceReportBuilder.Build(without, British, TimeZoneInfo.Utc).Html.Contains("What the AI page check found", StringComparison.Ordinal));
+    }
+
+    private static AiVersionFinding Finding(string key, AiVersionVerdict verdict, string installed, string page) =>
+        new(key, verdict, AiVersionReason.None, installed, page, "Example " + page, AiVersionSourceOrigin.AppUpdateInfoUrl, new Uri("https://www.example.com/download"),
+            new Uri("https://www.example.com/download"), CheckedAt, 200, new string('a', 64), "claude-opus-5-5", CheckedAt) { ReadBy = AiVersionReadMethod.ModelQuote };
+
+    [TestMethod]
     [TestCategory("FR-CE-10")]
     public void TheReportGroupsOtherAccountsAppsAndPortableProgramsAndSaysWhereItLooked()
     {

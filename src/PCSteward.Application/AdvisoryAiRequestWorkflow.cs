@@ -280,7 +280,7 @@ public sealed class AdvisoryAiRequestWorkflow
             response.Status, response.IncompleteReason, answer.Value, answer.Truncated, save) { UsageReport = report };
     }
 
-    private static AdvisoryAiDispatchOutcome Map(AdvisoryAiTransportOutcome outcome) => outcome switch
+    internal static AdvisoryAiDispatchOutcome Map(AdvisoryAiTransportOutcome outcome) => outcome switch
     {
         AdvisoryAiTransportOutcome.ResponseReceived => AdvisoryAiDispatchOutcome.ResponseReceived,
         AdvisoryAiTransportOutcome.NotSent => AdvisoryAiDispatchOutcome.NotSent,

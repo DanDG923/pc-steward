@@ -131,6 +131,9 @@ public sealed record CeInstalledApp(string Name, string? Version, bool NoUpdateS
 
     /// <summary>FR-CE-10: the other account's name, or the program's path under the folder searched; null for this account's apps.</summary>
     public string? Where { get; init; }
+
+    /// <summary>FR-AIV-10: the app's key in the inventory, so an AI page-check finding can be shown beside it; null when it has none.</summary>
+    public string? StableProductKey { get; init; }
 }
 
 /// <summary>FR-CE-10: where an installed app was found.</summary>

@@ -36,6 +36,28 @@ public static class AiVersionCeRules
     };
 
     /// <summary>
+    /// FR-AIV-10: the report lines for the apps no update source knows that have a finding with an effect, by app name. Only this
+    /// account's apps can have one (the others have no inventory key). The CE result itself never changes.
+    /// </summary>
+    public static IReadOnlyList<string> NotesFor(IReadOnlyList<CeInstalledApp>? apps, IReadOnlyList<AiVersionFinding>? findings)
+    {
+        if (apps is null || findings is null || findings.Count == 0) return [];
+        Dictionary<string, AiVersionFinding> byKey = new(StringComparer.Ordinal);
+        foreach (AiVersionFinding finding in findings) byKey[finding.StableProductKey] = finding;
+        List<(string Name, string Line)> notes = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (CeInstalledApp app in apps)
+        {
+            if (!app.NoUpdateSource || app.Origin != CeAppOrigin.ThisAccount || app.StableProductKey is not { } key || !seen.Add(key)) continue;
+            if (string.IsNullOrWhiteSpace(app.Name) || !byKey.TryGetValue(key, out AiVersionFinding? finding)) continue;
+            // A finding for another installed version is stale: it says nothing about the version on the PC now.
+            if (!string.Equals(finding.InstalledVersion, app.Version, StringComparison.Ordinal)) continue;
+            if (ReportLine(app.Name, finding) is { } line) notes.Add((app.Name, line));
+        }
+        return [.. notes.OrderBy(note => note.Name, StringComparer.OrdinalIgnoreCase).ThenBy(note => note.Line, StringComparer.Ordinal).Select(note => note.Line)];
+    }
+
+    /// <summary>
     /// The evidence-report line for a finding with an effect, or null. A match names who chose the page: "a page the app itself
     /// declared" for the installer's own URLs, "the page you saved" for the owner's.
     /// </summary>

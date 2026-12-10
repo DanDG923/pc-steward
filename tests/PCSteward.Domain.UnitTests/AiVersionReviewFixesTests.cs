@@ -124,6 +124,38 @@ public sealed class AiVersionReviewFixesTests
         Assert.AreEqual(AiVersionReason.VersionNotNextToAppName, finding.Reason);
     }
 
+    [TestMethod]
+    [TestCategory("FR-AIV-10")]
+    public void NotesAreForThisAccountsAppsWithNoUpdateSourceAndTheSameInstalledVersion()
+    {
+        CeInstalledApp[] apps =
+        [
+            new("Zed", "1.4.2", NoUpdateSource: true) { StableProductKey = "z" },
+            new("Alpha", "1.4.2", NoUpdateSource: true) { StableProductKey = "a" },
+            new("Known", "1.4.2") { StableProductKey = "k" },
+            new("Other account", "1.4.2", NoUpdateSource: true) { StableProductKey = "o", Origin = CeAppOrigin.OtherAccount },
+            new("Upgraded", "1.5.0", NoUpdateSource: true) { StableProductKey = "u" },
+            new("No key", "1.4.2", NoUpdateSource: true),
+            new("Unknown", "1.4.2", NoUpdateSource: true) { StableProductKey = "n" },
+        ];
+        AiVersionFinding[] findings =
+        [
+            Finding(AiVersionVerdict.NewerVersionFound, "2.0", AiVersionSourceOrigin.AppUpdateInfoUrl) with { StableProductKey = "z" },
+            Finding(AiVersionVerdict.MatchesVendorPage, "1.4.2", AiVersionSourceOrigin.OwnerSaved) with { StableProductKey = "a" },
+            Finding(AiVersionVerdict.NewerVersionFound, "2.0", AiVersionSourceOrigin.AppUpdateInfoUrl) with { StableProductKey = "k" },
+            Finding(AiVersionVerdict.NewerVersionFound, "2.0", AiVersionSourceOrigin.AppUpdateInfoUrl) with { StableProductKey = "o" },
+            Finding(AiVersionVerdict.NewerVersionFound, "2.0", AiVersionSourceOrigin.AppUpdateInfoUrl) with { StableProductKey = "u" },
+            AiVersionFinding.UnknownFor("n", AiVersionReason.NoSource, "1.4.2", Now),
+        ];
+
+        IReadOnlyList<string> notes = AiVersionCeRules.NotesFor(apps, findings);
+
+        Assert.HasCount(2, notes);
+        StringAssert.StartsWith(notes[0], "Alpha 1.4.2 matches the page you saved");
+        StringAssert.StartsWith(notes[1], "Zed: a page the app itself declared");
+        Assert.IsEmpty(AiVersionCeRules.NotesFor(apps, null));
+    }
+
     // ---- Item 4: a hand-checked sample beside the WinGet shadow score ----
 
     [TestMethod]

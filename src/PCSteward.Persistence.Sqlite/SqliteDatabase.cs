@@ -110,6 +110,7 @@ public sealed partial class SqliteDatabase : IScanDataStore, IUserDecisionStore,
         // (which refuses any schema newer than its own) can still open a database V3 has used.
         await CreateCeUpdateClockSchemaAsync(connection, transaction, cancellationToken);
         await CreateCeFixRecordSchemaAsync(connection, transaction, cancellationToken);
+        await CreateAiVersionLookupSchemaAsync(connection, transaction, cancellationToken);
         await ValidateReviewedOperationsSchemaAsync(connection, transaction, cancellationToken);
         await ValidateUpdateDispatchSchemaAsync(connection, transaction, cancellationToken);
         await ValidateDiagnosticSnapshotSchemaAsync(connection, transaction, cancellationToken);
