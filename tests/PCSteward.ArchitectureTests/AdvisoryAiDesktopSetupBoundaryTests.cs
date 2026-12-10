@@ -16,7 +16,11 @@ public sealed class AdvisoryAiDesktopSetupBoundaryTests
     public void TheAdaptersAreComposedOnlyForAReviewedModelAndForTheResetKeyRemoval()
     {
         string app = DesktopFile("App.xaml.cs");
-        Assert.AreEqual(2, Regex.Count(app, @"new WindowsCredentialManagerStore\("), "the store is made for set-up and for reset only");
+        // Set-up makes one store for its one provider (OpenAI with its transport, or Anthropic's key alone for the AI version check);
+        // reset makes one per registered provider.
+        Assert.AreEqual(3, Regex.Count(app, @"new WindowsCredentialManagerStore\("), "the store is made for set-up and for reset only");
+        StringAssert.Contains(app, "PCSteward.Domain.AdvisoryAiProviderId.Anthropic => AdvisoryAiProviderAdapters.KeyOnly(new WindowsCredentialManagerStore(provider)),");
+        StringAssert.Contains(app, "if (!adapters.TryGet(provider.Id, out _, out _)) return (setup, null);");
         Assert.AreEqual(1, Regex.Count(app, @"new OpenAiResponsesTransport\("), "the transport is made for set-up only");
         string setup = Between(app, "private static (AdvisoryAiSetupService? Setup, AdvisoryAiExplainService? Explain) CreateAdvisoryAi(SqliteDatabase database)", "private static async Task<bool> RemoveAdvisoryAiKeysAsync(");
         StringAssert.Contains(setup, "if (!availability.CanSetUp || availability.Provider is not PCSteward.Domain.AdvisoryAiProvider provider) return (null, null);");

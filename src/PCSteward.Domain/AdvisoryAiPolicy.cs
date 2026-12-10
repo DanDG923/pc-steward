@@ -213,13 +213,14 @@ public sealed record AdvisoryAiModelProfile(
 
 /// <summary>
 /// FR-AI-01 (ADR-028 F1/F7/F11, Task 67 exit): the reviewed models. Empty on purpose in every ordinary and release build: no model
-/// is chosen from memory. Only the separately reviewed Task 71 test build (<see cref="AdvisoryAiFirstLiveTestBuild"/>) lists the
-/// Task 69 candidate, and paid requests stay disabled by <see cref="AdvisoryAiBuildPolicy"/> everywhere else.
+/// is chosen from memory. Only the separately reviewed AI test build (<see cref="AdvisoryAiFirstLiveTestBuild"/>) lists one model,
+/// its <see cref="AdvisoryAiFirstLiveTestBuild.TestModel"/>, and paid requests stay disabled by <see cref="AdvisoryAiBuildPolicy"/>
+/// everywhere else.
 /// </summary>
 public static class AdvisoryAiModelProfiles
 {
 #if PCSTEWARD_AI_FIRST_LIVE_TEST
-    public static IReadOnlyList<AdvisoryAiModelProfile> Reviewed { get; } = [AdvisoryAiFirstLiveTestBuild.Candidate];
+    public static IReadOnlyList<AdvisoryAiModelProfile> Reviewed { get; } = [AdvisoryAiFirstLiveTestBuild.TestModel];
 #else
     public static IReadOnlyList<AdvisoryAiModelProfile> Reviewed { get; } = [];
 #endif
@@ -245,9 +246,15 @@ public static class AdvisoryAiBuildPolicy
 /// Task 71 (ADR-029, docs/review/TASK_69_AI_EVIDENCE_GPT_6_1_SOL.md §6 and §10): the one-request test build. It exists only when the
 /// build sets the MSBuild property <c>PCStewardAiFirstLiveTest=true</c>, which defines <c>PCSTEWARD_AI_FIRST_LIVE_TEST</c>; only
 /// scripts/New-AdvisoryAiFirstLiveTestBuild.ps1 sets it, and the release candidate builder refuses an assembly that carries
-/// <see cref="BuildMarkTypeName"/>. That build lists <see cref="Candidate"/> as its one reviewed model and runs in
+/// <see cref="BuildMarkTypeName"/>. That build lists <see cref="TestModel"/> as its one reviewed model and runs in
 /// <see cref="AdvisoryAiPaidRequestMode.FirstLiveTest"/>, inside the cumulative $1 envelope. Every other build compiles the
-/// candidate as inert data that nothing offers.
+/// candidates as inert data that nothing offers.
+/// <para>
+/// ADR-038 "First use": the Claude variant also sets <c>PCStewardAiFirstLiveTestClaude=true</c> (the script's <c>-Claude</c>
+/// switch), which defines <c>PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE</c> and makes Claude Opus 5.5 at high effort
+/// (<see cref="AiVersionLookupModels.ClaudeOpus55Candidate"/>) the one reviewed model in place of <see cref="Candidate"/>. It is the
+/// same test build in every other way: same mark, same refusals, same envelope.
+/// </para>
 /// </summary>
 public static class AdvisoryAiFirstLiveTestBuild
 {
@@ -259,6 +266,13 @@ public static class AdvisoryAiFirstLiveTestBuild
     public static bool IsTestBuild => true;
 #else
     public static bool IsTestBuild => false;
+#endif
+
+    /// <summary>The test build's one reviewed model: Claude Opus 5.5 in the Claude variant, otherwise the Task 69 candidate.</summary>
+#if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
+    public static AdvisoryAiModelProfile TestModel => AiVersionLookupModels.ClaudeOpus55Candidate;
+#else
+    public static AdvisoryAiModelProfile TestModel => Candidate;
 #endif
 
     /// <summary>

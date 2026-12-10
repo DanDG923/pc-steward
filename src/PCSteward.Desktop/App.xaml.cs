@@ -201,10 +201,16 @@ public partial class App : global::Microsoft.UI.Xaml.Application
     {
         AdvisoryAiAvailability availability = AdvisoryAiAvailability.Current;
         if (!availability.CanSetUp || availability.Provider is not PCSteward.Domain.AdvisoryAiProvider provider) return (null, null);
-        AdvisoryAiProviderAdapters adapters = provider.Id == PCSteward.Domain.AdvisoryAiProviderId.OpenAI
-            ? new((new WindowsCredentialManagerStore(provider), new OpenAiResponsesTransport()))
-            : new();
+        AdvisoryAiProviderAdapters adapters = provider.Id switch
+        {
+            PCSteward.Domain.AdvisoryAiProviderId.OpenAI => new((new WindowsCredentialManagerStore(provider), new OpenAiResponsesTransport())),
+            // ADR-038 "First use": Anthropic's key, for the AI version check, which sends through its own client. Set-up connects,
+            // replaces and removes it; explanations have no Anthropic transport, so none is offered.
+            PCSteward.Domain.AdvisoryAiProviderId.Anthropic => AdvisoryAiProviderAdapters.KeyOnly(new WindowsCredentialManagerStore(provider)),
+            _ => new()
+        };
         AdvisoryAiSetupService setup = new(database, database, adapters, availability, () => DateTimeOffset.UtcNow);
+        if (!adapters.TryGet(provider.Id, out _, out _)) return (setup, null);
         AdvisoryAiRequestWorkflow workflow = new(database, database, adapters, database, PCSteward.Domain.AdvisoryAiModelProfiles.Reviewed,
             PCSteward.Domain.AdvisoryAiBuildPolicy.PaidRequests, () => DateTimeOffset.UtcNow, AdvisoryAiClockWatch.ForSystem());
         AdvisoryAiExplainService explain = new(database, database, database, workflow, availability, () => DateTimeOffset.UtcNow, IdentityRedaction());
@@ -212,10 +218,10 @@ public partial class App : global::Microsoft.UI.Xaml.Application
     }
 
     /// <summary>
-    /// FR-AIV-01–10 (ADR-038, Proposed): the AI check for apps no update source knows. The saved pages, stored findings and the apps'
+    /// FR-AIV-01–10 (ADR-038): the AI check for apps no update source knows. The saved pages, stored findings and the apps'
     /// own addresses (read by their own registry reader, never the scan) are always composed. The page fetcher, the Claude transport
-    /// and the ledgered client are composed only when this build has a reviewed model for the check, which no build has until ADR-038
-    /// is accepted and a Claude profile reviewed; until then nothing is fetched or sent. Composing reads and sends nothing.
+    /// and the ledgered client are composed only when this build has a reviewed model for the check, which only the Claude AI test
+    /// build has (ADR-038 "First use"); every other build fetches and sends nothing. Composing reads and sends nothing.
     /// </summary>
     private static AiVersionCheckService CreateAiVersionCheck(SqliteDatabase database)
     {

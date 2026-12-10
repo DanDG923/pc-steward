@@ -9,10 +9,10 @@ namespace PCSteward.AdvisoryAi.Windows;
 /// <summary>
 /// FR-AIV-06/08 (ADR-038 rules 13 and 18; ADR-028 addendum A3): sends one approved lookup request to Anthropic's one route, exactly its
 /// approved bytes, once, with the key <see cref="AiVersionLedgeredModelClient"/> read after reserving and before claiming. Plain
-/// <see cref="HttpClient"/> is used rather than an SDK so that the bytes the owner approved are the bytes sent (ADR-038 asks the owner
-/// to accept this in place of ADR-028's "official SDK" route for this provider).
+/// <see cref="HttpClient"/> is used rather than an SDK so that the bytes the owner approved are the bytes sent (ADR-028 addendum A3, which the
+/// owner accepted on 2026-12-10 in place of ADR-028's "official SDK" route for this provider).
 /// <list type="bullet">
-/// <item>Nothing is sent while paid requests are disabled, which they are in every build until ADR-038 is accepted and a model reviewed.</item>
+/// <item>Nothing is sent while paid requests are disabled, which they are in every build but the AI test builds.</item>
 /// <item>Only a reviewed Anthropic model's request is sent.</item>
 /// <item>Headers are the closed profile: <c>Authorization: Bearer</c>, <c>anthropic-version</c>, content type, accept and a fixed user agent.</item>
 /// <item>No redirect is followed, no retry is made, the system proxy and TLS validation apply, 10 seconds to connect, 45 overall.</item>

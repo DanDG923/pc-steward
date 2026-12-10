@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using PCSteward.AdvisoryAi.Windows;
@@ -214,8 +215,13 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual(AiVersionModelOutcome.NotSent, (await AskAsync(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request)).Outcome);
         Assert.AreEqual(0, network.Requests.Count);
         Assert.AreEqual(0, keys.Reads, "The key is not even read while sending is off.");
+#if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
+        // ADR-038 "First use": only the Claude test build reviews an Anthropic model, and only for the first live test.
+        Assert.AreEqual(AdvisoryAiPaidRequestMode.FirstLiveTest, AdvisoryAiBuildPolicy.PaidRequests);
+#else
         Assert.IsEmpty(AdvisoryAiModelProfiles.Reviewed.Where(model => model.Provider == AdvisoryAiProviderId.Anthropic).ToList(),
             "No Anthropic model is reviewed in this build, so the production client sends nothing.");
+#endif
     }
 
     [TestMethod]
@@ -334,7 +340,7 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual(AiVersionModelOutcome.Failed, await Ask(_ => Respond(HttpStatusCode.TooManyRequests, "{}", "application/json")));
         Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, await Ask(_ => Respond(HttpStatusCode.OK,
             """{"id":"m","type":"message","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t","name":"x","input":{}}],"stop_reason":"tool_use"}""", "application/json")));
-        Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, await Ask(_ => Respond(HttpStatusCode.OK,
+        Assert.AreEqual(AiVersionModelOutcome.RanOutOfOutput, await Ask(_ => Respond(HttpStatusCode.OK,
             """{"id":"m","type":"message","model":"claude-opus-5-5","content":[{"type":"text","text":"x"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}""", "application/json")));
     }
 
@@ -452,6 +458,14 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual("www.example.com (the app's own update page), 8 Dec 2026: Claude quoted \"Beta Tool 2.0\".", rows[0].Evidence);
         Assert.AreEqual("Claude quoted text that isn't on the page, so it was ignored.", rows[2].Result);
         Assert.IsNull(rows[2].Evidence);
+
+        // ADR-038 "First use": the output tokens each request used, thinking included, are shown for the owner's host test,
+        // also on an Unknown that has no page evidence.
+        IReadOnlyList<AiVersionResultRow> counted = AiVersionCheckPresentation.Results(
+            [newer with { ModelOutputTokens = 1_234 }, unknown with { ModelOutputTokens = 2_048 }], names);
+        Assert.AreEqual("www.example.com (the app's own update page), 8 Dec 2026: Claude quoted \"Beta Tool 2.0\". " +
+            1_234.ToString(CultureInfo.CurrentCulture) + " output tokens used, thinking included.", counted[0].Evidence);
+        Assert.AreEqual(2_048.ToString(CultureInfo.CurrentCulture) + " output tokens used, thinking included.", counted[1].Evidence);
     }
 
     [TestMethod]
@@ -510,7 +524,7 @@ public sealed class AiVersionLookupApplicationTests
              "stop_reason":"max_tokens","usage":{"input_tokens":1500,"output_tokens":1024}}
             """, "application/json"));
         AiVersionModelReply stopped = await AskAsync(new FakeKeys(), cutOff, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);
-        Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, stopped.Outcome);
+        Assert.AreEqual(AiVersionModelOutcome.RanOutOfOutput, stopped.Outcome, "told apart from a malformed answer (ADR-038 \"First use\")");
         Assert.AreEqual(1024, stopped.OutputTokens);
     }
 
@@ -528,6 +542,16 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual(AiVersionVerdict.MatchesVendorPage, finding.Verdict);
         Assert.AreEqual(300, finding.ModelOutputTokens);
         Assert.AreEqual(AiVersionCeEffect.ConfirmMatchesDeclaredPage, AiVersionCeRules.EffectOf(finding));
+
+        // A reply that used its whole output limit is Unknown with its own reason, and keeps its usage.
+        FakeModel ranOut = new(_ => null, () => AiVersionModelReply.Of(AiVersionModelOutcome.RanOutOfOutput) with { OutputTokens = 2_048 });
+        AiVersionLookupWorkflow cutOff = new(pages, ranOut, () => Now);
+        AiVersionRunPreview again = await cutOff.PrepareAsync([new("editor", "Example Editor", "Example Ltd", "1.4.2",
+            [new("https://editor.example.com/download", AiVersionSourceOrigin.AppUpdateInfoUrl)])], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+        AiVersionFinding unknown = (await cutOff.RunAsync(again, CancellationToken.None)).Single();
+        Assert.AreEqual(AiVersionVerdict.Unknown, unknown.Verdict);
+        Assert.AreEqual(AiVersionReason.OutputLimitReached, unknown.Reason);
+        Assert.AreEqual(2_048, unknown.ModelOutputTokens);
     }
 
     // ---- Helpers ----

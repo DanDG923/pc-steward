@@ -75,7 +75,13 @@ public sealed record AiVersionLookupInput(string AppName, string? Publisher, str
 /// </summary>
 public sealed record AiVersionLookupLimits(int MaximumInputTokens, int MaximumOutputTokens)
 {
-    public static AiVersionLookupLimits Defaults { get; } = new(16_384, 1024);
+    /// <summary>
+    /// 16,384 input tokens (the framing allowance included) and 2,048 output tokens, thinking included. About 2,180 is the most
+    /// output the ADR-028 byte bounds allow with the accepted wide margins (192 bytes per output token, 4 MiB per saved item and
+    /// per response), so 2,048 is the room high effort gets; a reply that runs out is Unknown, and the host test measures how much
+    /// high effort uses. The worst case is $0.106496 at Claude Opus 5.5's prices, under the default $0.25 per-request AI limit.
+    /// </summary>
+    public static AiVersionLookupLimits Defaults { get; } = new(16_384, 2_048);
 
     /// <summary>The ADR-028 limits these become for the provider's wire format and the ADR-029 reservation, under the run's cap.</summary>
     public AdvisoryAiLimits ToAdvisoryLimits(MicroUsd runCap) => new(MaximumInputTokens, MaximumOutputTokens, runCap, runCap);
@@ -90,8 +96,8 @@ public enum AiVersionRequestProblem
     InputTooLarge,
     RequestTooLarge,
 
-    /// <summary>Outside review item 5: a Claude profile must ask for low effort, since thinking can't be turned off and counts as output.</summary>
-    EffortNotLow,
+    /// <summary>A Claude profile must ask for the chosen effort (<see cref="AiVersionLookupModels.ClaudeEffort"/>), never the model's default.</summary>
+    WrongEffort,
 }
 
 /// <summary>
@@ -121,7 +127,7 @@ public sealed record AiVersionLookupRequest(
         request = null;
         if (model is null || !model.IsCoherent || AdvisoryAiProviders.Find(model.Provider) is not AdvisoryAiProvider provider) return AiVersionRequestProblem.NoReviewedModel;
         if (model.Provider == AdvisoryAiProviderId.Anthropic && !string.Equals(model.ReasoningEffort, AiVersionLookupModels.ClaudeEffort, StringComparison.Ordinal))
-            return AiVersionRequestProblem.EffortNotLow;
+            return AiVersionRequestProblem.WrongEffort;
         int instructionBytes = Encoding.UTF8.GetByteCount(AiVersionLookupInstructions.Text);
         AdvisoryAiLimits advisory = limits.ToAdvisoryLimits(runCap);
         AdvisoryAiLimitProblem limitProblem = AdvisoryAiLimitValidation.Validate(advisory with { RequestCap = MicroUsd.Zero, MonthlyBudget = MicroUsd.Zero }, model, instructionBytes);
