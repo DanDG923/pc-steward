@@ -48,6 +48,7 @@ public static class AiVersionCheckPresentation
         AiVersionReason.ModelCallFailed => "Claude couldn't be reached, or the request failed.",
         AiVersionReason.ModelSaidUnknown => "Claude couldn't tell from the page.",
         AiVersionReason.AnswerMalformed => "Claude's answer didn't follow the rules, so it was ignored.",
+        AiVersionReason.OutputLimitReached => "Claude used its whole output limit (thinking included) before it answered, so nothing was found.",
         AiVersionReason.QuoteNotOnPage => "Claude quoted text that isn't on the page, so it was ignored.",
         AiVersionReason.VersionNotInQuote => "The version Claude gave isn't in its quote, so it was ignored.",
         AiVersionReason.PrereleaseOnly => "The page only shows a test (beta or preview) version.",
@@ -123,7 +124,12 @@ public static class AiVersionCheckPresentation
 
     private static string? Evidence(AiVersionFinding finding)
     {
-        if (finding.FinalUrl is not { } url || finding.FetchedAtUtc is not { } fetched) return null;
+        // ADR-038 "First use": the owner records how much of the output limit high effort used, thinking included, also when the
+        // reply ran out or was refused and the finding is Unknown.
+        string? tokens = finding.ModelOutputTokens is long used and >= 0
+            ? Count(used > int.MaxValue ? int.MaxValue : (int)used, "output token", "output tokens") + " used, thinking included."
+            : null;
+        if (finding.FinalUrl is not { } url || finding.FetchedAtUtc is not { } fetched) return tokens;
         string day = fetched.UtcDateTime.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
         string how = finding.ReadBy switch
         {
@@ -132,7 +138,8 @@ public static class AiVersionCheckPresentation
             _ => "page read",
         };
         string origin = finding.SourceOrigin is { } source ? OriginText(source) : "a page";
-        return $"{url.Host} ({origin}), {day}: {how}.";
+        string evidence = $"{url.Host} ({origin}), {day}: {how}.";
+        return tokens is null ? evidence : evidence + " " + tokens;
     }
 
     private static string Count(int count, string one, string many) => count.ToString(CultureInfo.CurrentCulture) + " " + (count == 1 ? one : many);

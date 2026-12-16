@@ -223,9 +223,9 @@ public sealed class AiVersionLookupTests
         JsonElement root = body.RootElement;
         CollectionAssert.AreEquivalent(new[] { "model", "max_tokens", "system", "messages", "output_config" }, root.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.AreEqual("claude-opus-5-5", root.GetProperty("model").GetString());
-        Assert.AreEqual(1024, root.GetProperty("max_tokens").GetInt32());
+        Assert.AreEqual(2048, root.GetProperty("max_tokens").GetInt32());
         Assert.AreEqual(AiVersionLookupInstructions.Text, root.GetProperty("system").GetString());
-        Assert.AreEqual("low", root.GetProperty("output_config").GetProperty("effort").GetString());
+        Assert.AreEqual("high", root.GetProperty("output_config").GetProperty("effort").GetString());
         JsonElement message = root.GetProperty("messages").EnumerateArray().Single();
         Assert.AreEqual("user", message.GetProperty("role").GetString());
 
@@ -399,11 +399,17 @@ public sealed class AiVersionLookupTests
     }
 
     [TestMethod]
-    public void TheClaudeCandidateIsCoherentButNotReviewedInThisBuild()
+    public void TheClaudeCandidateIsCoherentAndReviewedOnlyInTheClaudeTestBuild()
     {
         Assert.IsTrue(Claude.IsCoherent);
         Assert.AreEqual(AdvisoryAiProviderId.Anthropic, Claude.Provider);
-        CollectionAssert.DoesNotContain(AdvisoryAiModelProfiles.Reviewed.ToList(), Claude, "Offered only once the owner accepts ADR-038 and its token bound.");
+#if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
+        // ADR-038 "First use": the Claude test build reviews it, for the first live test only.
+        CollectionAssert.AreEqual(new[] { Claude }, AdvisoryAiModelProfiles.Reviewed.ToArray());
+        Assert.AreEqual(AdvisoryAiPaidRequestMode.FirstLiveTest, AdvisoryAiBuildPolicy.PaidRequests);
+#else
+        CollectionAssert.DoesNotContain(AdvisoryAiModelProfiles.Reviewed.ToList(), Claude, "Offered only in the Claude test build until the owner ends first-live-test mode.");
+#endif
     }
 
     [TestMethod]

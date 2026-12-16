@@ -50,6 +50,9 @@ public enum AiVersionModelOutcome
 
     /// <summary>Sent, but no response could be read (timeout, connection, HTTP error).</summary>
     Failed,
+
+    /// <summary>ADR-038 "First use": the model used its whole output limit (thinking included) before it finished answering.</summary>
+    RanOutOfOutput,
 }
 
 public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? AnswerText)
@@ -286,6 +289,7 @@ public sealed class AiVersionLookupWorkflow
             {
                 AiVersionModelOutcome.Answered => AiVersionFindingRules.Decide(request, installedVersion, page, AiVersionAnswerReader.Read(reply.AnswerText), utcNow()),
                 AiVersionModelOutcome.NoUsableAnswer => NotAnswered(AiVersionReason.AnswerMalformed),
+                AiVersionModelOutcome.RanOutOfOutput => NotAnswered(AiVersionReason.OutputLimitReached),
                 AiVersionModelOutcome.NotSent => NotAnswered(AiVersionReason.ModelNotAsked),
                 _ => NotAnswered(AiVersionReason.ModelCallFailed),
             };

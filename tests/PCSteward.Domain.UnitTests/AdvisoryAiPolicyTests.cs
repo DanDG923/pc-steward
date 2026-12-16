@@ -156,7 +156,7 @@ public sealed class AdvisoryAiPolicyTests
 #if PCSTEWARD_AI_FIRST_LIVE_TEST
         // Task 71: only the one-request test build lists the candidate, and only for the first live test.
         Assert.AreEqual(1, AdvisoryAiModelProfiles.Reviewed.Count);
-        Assert.AreSame(AdvisoryAiFirstLiveTestBuild.Candidate, AdvisoryAiModelProfiles.Find("gpt-6.1-sol"));
+        Assert.AreSame(AdvisoryAiFirstLiveTestBuild.TestModel, AdvisoryAiModelProfiles.Find(AdvisoryAiFirstLiveTestBuild.TestModel.ModelId));
         Assert.AreEqual(AdvisoryAiPaidRequestMode.FirstLiveTest, AdvisoryAiBuildPolicy.PaidRequests);
 #else
         Assert.AreEqual(0, AdvisoryAiModelProfiles.Reviewed.Count, "a model is added only with Task 69 evidence");

@@ -291,7 +291,7 @@ public sealed class AdvisoryAiSetupService
     public async Task<AdvisoryAiConnectResult> ConnectAsync(AdvisoryAiApiKey key, AdvisoryAiPriorUseAnswer? priorUse, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
-        if (!availability.CanSetUp || !adapters.TryGet(availability.Model!.Provider, out IAdvisoryAiCredentialStore? credentials, out _))
+        if (!availability.CanSetUp || !adapters.TryGetKey(availability.Model!.Provider, out IAdvisoryAiCredentialStore? credentials))
             return new(AdvisoryAiConnectOutcome.NotAvailable, false, null);
         if ((await settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false)).Connected)
             return new(AdvisoryAiConnectOutcome.AlreadyConnected, false, null);
@@ -365,7 +365,7 @@ public sealed class AdvisoryAiSetupService
     public async Task<AdvisoryAiKeyReplaceOutcome> ReplaceKeyAsync(AdvisoryAiApiKey key, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
-        if (!availability.CanSetUp || !adapters.TryGet(availability.Model!.Provider, out IAdvisoryAiCredentialStore? credentials, out _))
+        if (!availability.CanSetUp || !adapters.TryGetKey(availability.Model!.Provider, out IAdvisoryAiCredentialStore? credentials))
             return AdvisoryAiKeyReplaceOutcome.NotAvailable;
         if (!(await settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false)).Connected) return AdvisoryAiKeyReplaceOutcome.NotConnected;
         if (await settings.AdvanceCredentialGenerationAsync(cancellationToken).ConfigureAwait(false) != AdvisoryAiSettingsWrite.Saved)
@@ -429,7 +429,7 @@ public sealed class AdvisoryAiSetupService
         bool any = false;
         foreach (AdvisoryAiProviderId provider in adapters.Providers.Order())
         {
-            if (!adapters.TryGet(provider, out IAdvisoryAiCredentialStore? credentials, out _)) continue;
+            if (!adapters.TryGetKey(provider, out IAdvisoryAiCredentialStore? credentials)) continue;
             AdvisoryAiCredentialRemoval removal = await credentials.RemoveAndVerifyAsync(cancellationToken).ConfigureAwait(false);
             combined = !any ? removal
                 : combined == AdvisoryAiCredentialRemoval.Incomplete || removal == AdvisoryAiCredentialRemoval.Incomplete ? AdvisoryAiCredentialRemoval.Incomplete

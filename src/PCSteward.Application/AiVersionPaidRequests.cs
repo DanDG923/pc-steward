@@ -40,7 +40,7 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
 
     /// <remarks>
     /// Production passes <see cref="AdvisoryAiModelProfiles.Reviewed"/> and <see cref="AdvisoryAiBuildPolicy.PaidRequests"/>, which keep
-    /// every lookup NotSent until ADR-038 is accepted and a Claude profile is reviewed; tests pass synthetic ones.
+    /// every lookup NotSent in every build but the Claude AI test build; tests pass synthetic ones.
     /// </remarks>
     public AiVersionLedgeredModelClient(IAdvisoryAiSettingsStore settings, IAdvisoryAiLedger ledger, IAdvisoryAiCredentialStore credentials, IAiVersionTransport transport,
         IReadOnlyList<AdvisoryAiModelProfile> reviewedModels, AdvisoryAiPaidRequestMode mode, Func<DateTimeOffset> utcNow, AdvisoryAiClockWatch? clockWatch = null)
@@ -157,9 +157,14 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         if (response is null) return AiVersionModelReply.Of(outcome == AdvisoryAiDispatchOutcome.NotSent ? AiVersionModelOutcome.NotSent : AiVersionModelOutcome.Failed);
         long? outputTokens = response.UsageReliable ? response.Usage?.OutputTokens : null;
         if (sent.HttpStatus != 200) return AiVersionModelReply.Of(AiVersionModelOutcome.Failed) with { OutputTokens = outputTokens };
-        return response.Status == AdvisoryAiAnswerStatus.Completed && response.Text is not null
-            ? new(AiVersionModelOutcome.Answered, response.Text) { OutputTokens = outputTokens }
-            : AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer) with { OutputTokens = outputTokens };
+        if (response.Status == AdvisoryAiAnswerStatus.Completed && response.Text is not null)
+            return new(AiVersionModelOutcome.Answered, response.Text) { OutputTokens = outputTokens };
+        // ADR-038 "First use": a reply that stopped at the output limit is told apart from a malformed one, so the host test shows
+        // how often high effort runs out.
+        AiVersionModelOutcome unusable = response.Status == AdvisoryAiAnswerStatus.Incomplete && response.IncompleteReason == AdvisoryAiIncompleteReason.OutputLimit
+            ? AiVersionModelOutcome.RanOutOfOutput
+            : AiVersionModelOutcome.NoUsableAnswer;
+        return AiVersionModelReply.Of(unusable) with { OutputTokens = outputTokens };
     }
 
     /// <summary>

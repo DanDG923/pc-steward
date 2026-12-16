@@ -155,32 +155,69 @@ public interface IAdvisoryAiTransport
 /// <summary>
 /// ADR-028 addendum A1: the key store and transport for each provider the desktop app composed. The request workflow picks the pair
 /// for the approved model's provider; a model whose provider has no pair is refused before anything is reserved or read.
+/// <para>
+/// ADR-038 "First use": a provider may be composed with its key store only (<see cref="KeyOnly"/>), for a feature with its own
+/// transport (the AI version check reads Anthropic's key through its own client). Set-up can connect, replace and remove that key,
+/// and <see cref="TryGet"/> still finds no pair for it, so an explanation for that provider's model is refused as before.
+/// </para>
 /// </summary>
 public sealed class AdvisoryAiProviderAdapters
 {
-    private readonly Dictionary<AdvisoryAiProviderId, (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport Transport)> adapters = [];
+    private readonly Dictionary<AdvisoryAiProviderId, (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport? Transport)> adapters = [];
 
     public AdvisoryAiProviderAdapters(params (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport Transport)[] pairs)
+        : this(pairs, [])
+    {
+    }
+
+    private AdvisoryAiProviderAdapters((IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport Transport)[] pairs, IAdvisoryAiCredentialStore[] keysOnly)
     {
         ArgumentNullException.ThrowIfNull(pairs);
         foreach ((IAdvisoryAiCredentialStore credentials, IAdvisoryAiTransport transport) in pairs)
         {
             ArgumentNullException.ThrowIfNull(credentials);
             ArgumentNullException.ThrowIfNull(transport);
-            if (credentials.Provider != transport.Provider || AdvisoryAiProviders.Find(credentials.Provider) is null)
-                throw new ArgumentException("A key store and transport must belong to the same registered provider.", nameof(pairs));
-            if (!adapters.TryAdd(credentials.Provider, (credentials, transport)))
-                throw new ArgumentException("Each provider has exactly one key store and transport.", nameof(pairs));
+            if (credentials.Provider != transport.Provider) throw new ArgumentException("A key store and transport must belong to the same registered provider.", nameof(pairs));
+            Add(credentials, transport, nameof(pairs));
         }
+        foreach (IAdvisoryAiCredentialStore credentials in keysOnly)
+        {
+            ArgumentNullException.ThrowIfNull(credentials);
+            Add(credentials, null, nameof(keysOnly));
+        }
+    }
+
+    /// <summary>A provider composed with its key store and no explanation transport.</summary>
+    public static AdvisoryAiProviderAdapters KeyOnly(IAdvisoryAiCredentialStore credentials)
+    {
+        ArgumentNullException.ThrowIfNull(credentials);
+        return new([], [credentials]);
+    }
+
+    private void Add(IAdvisoryAiCredentialStore credentials, IAdvisoryAiTransport? transport, string parameter)
+    {
+        if (AdvisoryAiProviders.Find(credentials.Provider) is null)
+            throw new ArgumentException("A key store and transport must belong to the same registered provider.", parameter);
+        if (!adapters.TryAdd(credentials.Provider, (credentials, transport)))
+            throw new ArgumentException("Each provider has exactly one key store and transport.", parameter);
     }
 
     public IEnumerable<AdvisoryAiProviderId> Providers => adapters.Keys;
 
+    /// <summary>The key store and explanation transport for <paramref name="provider"/>; false when either was not composed.</summary>
     public bool TryGet(AdvisoryAiProviderId provider, [NotNullWhen(true)] out IAdvisoryAiCredentialStore? credentials, [NotNullWhen(true)] out IAdvisoryAiTransport? transport)
     {
-        bool found = adapters.TryGetValue(provider, out (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport Transport) pair);
+        bool found = adapters.TryGetValue(provider, out (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport? Transport) pair) && pair.Transport is not null;
         credentials = found ? pair.Credentials : null;
         transport = found ? pair.Transport : null;
+        return found;
+    }
+
+    /// <summary>The key store for <paramref name="provider"/>, with or without a transport: what set-up and key removal use.</summary>
+    public bool TryGetKey(AdvisoryAiProviderId provider, [NotNullWhen(true)] out IAdvisoryAiCredentialStore? credentials)
+    {
+        bool found = adapters.TryGetValue(provider, out (IAdvisoryAiCredentialStore Credentials, IAdvisoryAiTransport? Transport) pair);
+        credentials = found ? pair.Credentials : null;
         return found;
     }
 }

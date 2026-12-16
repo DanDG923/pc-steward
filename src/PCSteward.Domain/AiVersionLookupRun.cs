@@ -11,20 +11,20 @@ public static class AiVersionLookupModels
     public const string DefaultModelId = "claude-opus-5-5";
 
     /// <summary>
-    /// Outside review item 5: the effort every Claude lookup asks for. Thinking is always on for Claude Opus 5.5 and counts as output,
-    /// so low effort keeps it inside the 1,024-token output limit; a reply that stops at the limit is Unknown.
+    /// The effort every Claude lookup asks for. The outside review (item 5) chose low; the owner chose high on 2026-12-10 ("the
+    /// Claude/Anthropic side should default to Opus 5.5 high"). Thinking is always on for Claude Opus 5.5 and counts as output, so
+    /// the output limit (<see cref="AiVersionLookupLimits.Defaults"/>) is sized for high effort; a reply that stops at the limit is Unknown.
     /// </summary>
-    public const string ClaudeEffort = "low";
+    public const string ClaudeEffort = "high";
 
     /// <summary>
-    /// The candidate profile for <c>claude-opus-5-5</c> on Anthropic's route: 1M-token context, 128K output, standard tier, low
-    /// effort (thinking can't be turned off on this model; low effort keeps it short). It is <b>not</b> reviewed: like the Task 69
-    /// candidate for OpenAI, it is offered only once the owner accepts ADR-038 and its token bound (one token per UTF-8 byte plus an
-    /// 8,192-token framing allowance, checked against the reported usage on the first run) and it is added to
-    /// <see cref="AdvisoryAiModelProfiles.Reviewed"/>. 192 bytes per output token and a 1 MiB envelope are the same wide margins
+    /// The profile for <c>claude-opus-5-5</c> on Anthropic's route: 1M-token context, 128K output, standard tier, high effort
+    /// (thinking can't be turned off on this model). Profile version 2: version 1 asked for low effort. The owner accepted ADR-038
+    /// and addendum A3, with its token bound (one token per UTF-8 byte plus an 8,192-token framing allowance, checked against the
+    /// reported usage on the first run), on 2026-12-10. 192 bytes per output token and a 1 MiB envelope are the same wide margins
     /// the owner accepted for the OpenAI candidate (ADR-028 addendum A2).
     /// </summary>
-    public static AdvisoryAiModelProfile ClaudeOpus55Candidate { get; } = new(DefaultModelId, 1, 1_000_000, 128_000, 8_192, true, 192, 1_048_576, "standard")
+    public static AdvisoryAiModelProfile ClaudeOpus55Candidate { get; } = new(DefaultModelId, 2, 1_000_000, 128_000, 8_192, true, 192, 1_048_576, "standard")
     {
         Provider = AdvisoryAiProviderId.Anthropic,
         ReasoningEffort = ClaudeEffort,
@@ -67,8 +67,9 @@ public static class AiVersionLookupEligibility
 }
 
 /// <summary>
-/// FR-AIV-08: one run's spending settings. The default cap is $2.00 and 20 apps: Claude Opus 5.5's worst case is about 9 cents an app
-/// (every allowed token billed), while a typical lookup uses a fraction of that.
+/// FR-AIV-08: one run's spending settings. The default cap is $2.00 and 20 apps. At high effort Claude Opus 5.5's worst case is
+/// about 11 cents an app (16,384 input and 2,048 output tokens, every one billed), so the default cap covers 18 apps; a typical
+/// lookup uses a fraction of that, and the host test measures it.
 /// </summary>
 public sealed record AiVersionRunSettings(MicroUsd RunCap, AiVersionLookupLimits Limits, int MaximumApps)
 {

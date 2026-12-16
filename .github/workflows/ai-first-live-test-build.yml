@@ -5,8 +5,19 @@ name: AI first live test build
 # the release candidate builder refuses its mark. Building it sends nothing to a provider and uses no key. The owner records the
 # run, the source commit and the artefact's SHA-256 digest (which GitHub publishes for the run) before the test build's own
 # review and before any approval to use it.
+#
+# ADR-038 "First use": the Claude variant (model claude-opus-5-5) is the same test build with Claude Opus 5.5 as its one reviewed
+# model, for the AI version check, and is built from v3/ce-plus only, where that check lives.
 on:
   workflow_dispatch:
+    inputs:
+      model:
+        description: The test build's one reviewed model
+        type: choice
+        options:
+          - gpt-6.1-sol
+          - claude-opus-5-5
+        default: gpt-6.1-sol
 
 permissions:
   contents: read
@@ -18,24 +29,39 @@ jobs:
     env:
       NUGET_PACKAGES: ${{ github.workspace }}\artifacts\nuget-packages
     steps:
-      - name: Refuse anything but phase/4-beta
+      - name: Refuse anything but phase/4-beta, or v3/ce-plus for Claude
         shell: pwsh
         env:
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
+          MODEL: ${{ inputs.model }}
         run: |
-          if ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta') { throw "The AI test build is built from phase/4-beta only, not $($env:REF_TYPE) $($env:REF)." }
+          if ($env:MODEL -cne 'gpt-6.1-sol' -and $env:MODEL -cne 'claude-opus-5-5') { throw "There is no AI test build for $($env:MODEL)." }
+          if ($env:MODEL -ceq 'gpt-6.1-sol' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta')) { throw "The AI test build is built from phase/4-beta only, not $($env:REF_TYPE) $($env:REF)." }
+          if ($env:MODEL -ceq 'claude-opus-5-5' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/v3/ce-plus')) { throw "The Claude AI test build is built from v3/ce-plus only, not $($env:REF_TYPE) $($env:REF)." }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: ${{ inputs.model == 'gpt-6.1-sol' }}
+        run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1
+      - if: ${{ inputs.model == 'gpt-6.1-sol' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pc-steward-ai-first-live-test
           path: artifacts/ai-first-live-test/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+      - if: ${{ inputs.model == 'claude-opus-5-5' }}
+        run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1 -Claude
+      - if: ${{ inputs.model == 'claude-opus-5-5' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pc-steward-ai-first-live-test-claude
+          path: artifacts/ai-first-live-test-claude/
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7

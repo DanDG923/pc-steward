@@ -58,31 +58,42 @@ public sealed class AdvisoryAiFirstLiveTestBuildBoundaryTests
 
         string build = File.ReadAllText(Path.Combine(workflows, "ai-first-live-test-build.yml"));
         string nl = NewLine(build);
-        StringAssert.Contains(build, "on:" + nl + "  workflow_dispatch:" + nl);
+        StringAssert.Contains(build, "on:" + nl + "  workflow_dispatch:" + nl + "    inputs:" + nl);
         Assert.IsFalse(Regex.IsMatch(build, @"^\s*(push|pull_request|pull_request_target|schedule|workflow_run|release):", RegexOptions.Multiline), "on demand only");
-        StringAssert.Contains(build, "if ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta') { throw ");
+        // The OpenAI build only from phase/4-beta; the ADR-038 Claude variant only from v3/ce-plus; no other model at all.
+        StringAssert.Contains(build, "if ($env:MODEL -cne 'gpt-6.1-sol' -and $env:MODEL -cne 'claude-opus-5-5') { throw ");
+        StringAssert.Contains(build, "if ($env:MODEL -ceq 'gpt-6.1-sol' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta')) { throw ");
+        StringAssert.Contains(build, "if ($env:MODEL -ceq 'claude-opus-5-5' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/v3/ce-plus')) { throw ");
         StringAssert.Contains(build, "permissions:" + nl + "  contents: read");
         Assert.AreEqual(1, Regex.Count(build, @"permissions:"), "no job asks for more than a read-only token");
         Assert.IsFalse(build.Contains("secrets.", StringComparison.Ordinal), "no secret reaches the test build");
-        StringAssert.Contains(build, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1");
-        StringAssert.Contains(build, "retention-days: 7");
-        StringAssert.Contains(build, "include-hidden-files: true", "the upload carries exactly the folder the manifest lists");
+        StringAssert.Contains(build, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1" + nl);
+        StringAssert.Contains(build, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1 -Claude" + nl);
+        Assert.AreEqual(2, Regex.Count(build, "retention-days: 7"));
+        Assert.AreEqual(2, Regex.Count(build, "include-hidden-files: true"), "each upload carries exactly the folder its manifest lists");
 
         // The PR check builds it and runs its AI suites, and uploads nothing.
         string ci = File.ReadAllText(Path.Combine(workflows, "ci.yml"));
         int checkStart = ci.IndexOf("  ai-first-live-test-build-check:", StringComparison.Ordinal);
         string check = ci[checkStart..ci.IndexOf("  package-licence-map:", checkStart, StringComparison.Ordinal)];
-        StringAssert.Contains(check, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1");
+        StringAssert.Contains(check, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1" + NewLine(ci));
+        StringAssert.Contains(check, "run: pwsh -NoProfile -File ./scripts/New-AdvisoryAiFirstLiveTestBuild.ps1 -Claude" + NewLine(ci));
         Assert.IsFalse(check.Contains("upload-artifact", StringComparison.Ordinal), "the PR check uploads no test build");
 
         string script = File.ReadAllText(Path.Combine(root, "scripts", "New-AdvisoryAiFirstLiveTestBuild.ps1"));
         StringAssert.Contains(script, "if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw ");
         StringAssert.Contains(script, "if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw ");
+        // ADR-038 "First use": the Claude switch adds only its own property, which Directory.Build.props honours only together with
+        // the test-build property, so the Claude variant is the same test build with the same mark.
+        StringAssert.Contains(script, "$variant = if ($Claude) { '-p:PCStewardAiFirstLiveTestClaude=true' } else { '-p:PCStewardAiFirstLiveTestClaude=false' }");
+        string variantProps = File.ReadAllText(Path.Combine(root, "Directory.Build.props"));
+        StringAssert.Contains(variantProps, "<PropertyGroup Condition=\"'$(PCStewardAiFirstLiveTest)' == 'true' and '$(PCStewardAiFirstLiveTestClaude)' == 'true'\">");
+        StringAssert.Contains(variantProps, "<DefineConstants>$(DefineConstants);PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE</DefineConstants>");
         StringAssert.Contains(script, "if ($domainText.IndexOf($mark + [char]0, [StringComparison]::Ordinal) -lt 0) { throw ");
         StringAssert.Contains(script, "foreach ($leaf in @('PCSteward.ElevatedHelper.exe', 'PCSteward.ElevatedHelper.dll'))");
         StringAssert.Contains(script, "foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File -Force) {");
         StringAssert.Contains(script, "if ($uploaded.Count -ne $files.Count + 1) { throw ");
-        foreach (string forbidden in new[] { "signtool", "New-PCStewardMsi", "Publish-PCStewardRelease", "New-PCStewardReleaseCheck", "Invoke-WebRequest", "Invoke-RestMethod", "OPENAI_API_KEY" })
+        foreach (string forbidden in new[] { "signtool", "New-PCStewardMsi", "Publish-PCStewardRelease", "New-PCStewardReleaseCheck", "Invoke-WebRequest", "Invoke-RestMethod", "OPENAI_API_KEY", "ANTHROPIC_API_KEY" })
             Assert.IsFalse(script.Contains(forbidden, StringComparison.OrdinalIgnoreCase), forbidden);
     }
 

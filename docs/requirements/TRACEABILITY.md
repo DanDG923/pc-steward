@@ -91,6 +91,16 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: accepted, high effort and the Claude test build (2026-12-10)
+
+`FR-AIV-07`, `FR-AIV-08`, `FR-AIV-09`, ADR-038 (accepted 2026-12-10, rules 22-23) and ADR-028 addendum A3 (accepted); [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).
+
+- `AiVersionReviewFixesTests.AClaudeRequestMustAskForHighEffort` and `AiVersionLookupTests` (request body): every Claude request asks for high effort with a 2,048-token output limit; any other effort is `WrongEffort`.
+- `AiVersionLookupApplicationTests.AThinkingBlockBeforeTheTextIsSkippedAndTheOutputUsageIsRecorded`, `RedirectsErrorsAndToolUseAreNeverAnAnswer` and `TheReportedOutputUsageIsKeptOnTheFinding`: a reply stopped at the output limit is `RanOutOfOutput` and an Unknown with reason `OutputLimitReached`, with its usage kept; `ResultsPutNewerVersionsFirstAndShowTheirEvidence`: each result shows the output tokens used.
+- `AdvisoryAiTask71CandidateTests`, `AdvisoryAiPolicyTests`, `AdvisoryAiSetupTests` and `AiVersionLookupTests.TheClaudeCandidateIsCoherentAndReviewedOnlyInTheClaudeTestBuild`, compiled as an ordinary build, the OpenAI test build and the Claude test build: only the Claude variant reviews Claude, only for the first live test, under the same mark.
+- `AdvisoryAiFirstLiveTestBuildBoundaryTests`: the Claude property works only with the test-build property, the workflow builds Claude only from v3/ce-plus and OpenAI only from phase/4-beta, and CI builds both variants without uploading.
+- `AdvisoryAiDesktopSetupBoundaryTests`: an Anthropic key is composed for set-up alone (`AdvisoryAiProviderAdapters.KeyOnly`), and no explanation service is composed without a transport.
+
 # AI check for outdated apps: the Cyber Essentials page section (2026-12-09)
 
 `FR-AIV-01`, `FR-AIV-02`, `FR-AIV-08`, `FR-AIV-10`, `FR-BUD-01`; [brief](V3_AI_VERSION_LOOKUP.md).

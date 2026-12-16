@@ -1,5 +1,9 @@
 [CmdletBinding()]
-param()
+param(
+    # ADR-038 "First use": the Claude variant, with Claude Opus 5.5 (the AI version check's model) as the one reviewed model in
+    # place of the Task 69 candidate. Everything else is the same test build: same mark, refusals, envelope and checks.
+    [switch]$Claude
+)
 
 # Task 71 (ADR-029; docs/review/TASK_69_AI_EVIDENCE_GPT_6_1_SOL.md §10 item 2): build the one-request AI test build on a
 # disposable GitHub-hosted runner. It is the only place that sets PCStewardAiFirstLiveTest=true, which compiles the Task 69
@@ -22,12 +26,15 @@ $commit = $commit.Trim()
 $status = @(& git -C $repository status --porcelain)
 if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw 'The source tree is not clean, so the build would not be the commit.' }
 
-$out = Join-Path $repository 'artifacts\ai-first-live-test'
+$out = Join-Path $repository $(if ($Claude) { 'artifacts\ai-first-live-test-claude' } else { 'artifacts\ai-first-live-test' })
 $app = Join-Path $out 'app'
 if (Test-Path -LiteralPath $out) { throw "The output folder already exists: $out" }
 New-Item -ItemType Directory -Path $app -Force | Out-Null
 
 $property = '-p:PCStewardAiFirstLiveTest=true'
+# The Claude property takes effect only with the one above (Directory.Build.props); it adds PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE.
+$variant = if ($Claude) { '-p:PCStewardAiFirstLiveTestClaude=true' } else { '-p:PCStewardAiFirstLiveTestClaude=false' }
+$filter = if ($Claude) { 'FullyQualifiedName~AdvisoryAi|FullyQualifiedName~AiVersion' } else { 'FullyQualifiedName~AdvisoryAi' }
 $scheduledHost = Join-Path $repository 'src\PCSteward.ScheduledHost\PCSteward.ScheduledHost.csproj'
 $desktop = Join-Path $repository 'src\PCSteward.Desktop\PCSteward.Desktop.csproj'
 $domainTests = Join-Path $repository 'tests\PCSteward.Domain.UnitTests\PCSteward.Domain.UnitTests.csproj'
@@ -36,12 +43,12 @@ $applicationTests = Join-Path $repository 'tests\PCSteward.Application.Integrati
 # folder, as appApp.xbf and appResources\ (Task 71 review F1). The count check below fails the build if anything lands outside it.
 $steps = @(
     # The AI suites compiled as the test build: they check that only the candidate is reviewed, only for the first live test.
-    @('test', $domainTests, '--configuration', 'Release', $property, '--filter', 'FullyQualifiedName~AdvisoryAi'),
-    @('test', $applicationTests, '--configuration', 'Release', $property, '--filter', 'FullyQualifiedName~AdvisoryAi'),
-    @('restore', $scheduledHost, '--runtime', 'win-x64', $property),
-    @('restore', $desktop, '--runtime', 'win-x64', '-p:WindowsAppSDKSelfContained=true', $property),
-    @('build', $scheduledHost, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'false', '--no-restore', $property),
-    @('build', $desktop, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'false', '--no-restore', '-p:WindowsAppSDKSelfContained=true', $property, '--output', ($app + '\'))
+    @('test', $domainTests, '--configuration', 'Release', $property, $variant, '--filter', $filter),
+    @('test', $applicationTests, '--configuration', 'Release', $property, $variant, '--filter', $filter),
+    @('restore', $scheduledHost, '--runtime', 'win-x64', $property, $variant),
+    @('restore', $desktop, '--runtime', 'win-x64', '-p:WindowsAppSDKSelfContained=true', $property, $variant),
+    @('build', $scheduledHost, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'false', '--no-restore', $property, $variant),
+    @('build', $desktop, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'false', '--no-restore', '-p:WindowsAppSDKSelfContained=true', $property, $variant, '--output', ($app + '\'))
 )
 foreach ($step in $steps) {
     & dotnet @step
@@ -78,8 +85,8 @@ $manifest = [ordered]@{
     notARelease = $true
     sourceCommit = $commit
     runId = [string]$env:GITHUB_RUN_ID
-    buildProperty = 'PCStewardAiFirstLiveTest=true'
-    reviewedModel = 'gpt-6.1-sol'
+    buildProperty = $(if ($Claude) { 'PCStewardAiFirstLiveTest=true PCStewardAiFirstLiveTestClaude=true' } else { 'PCStewardAiFirstLiveTest=true' })
+    reviewedModel = $(if ($Claude) { 'claude-opus-5-5' } else { 'gpt-6.1-sol' })
     paidRequests = 'FirstLiveTest'
     openAiPackage = [ordered]@{ version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'OpenAI.dll')).ProductVersion; sha256 = $openAi.sha256 }
     files = $files
@@ -89,4 +96,4 @@ $manifestPath = Join-Path $out 'ai-first-live-test-manifest.json'
 # The upload folder must hold exactly the listed app files and the manifest: nothing else, hidden or not.
 $uploaded = @(Get-ChildItem -LiteralPath $out -Recurse -File -Force)
 if ($uploaded.Count -ne $files.Count + 1) { throw "The upload folder holds $($uploaded.Count) files, but the manifest lists $($files.Count) plus itself." }
-Write-Host ("AI-TEST-BUILD commit=$commit files=$($files.Count) manifestSha256=" + (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash)
+Write-Host ("AI-TEST-BUILD model=" + $manifest.reviewedModel + " commit=$commit files=$($files.Count) manifestSha256=" + (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash)

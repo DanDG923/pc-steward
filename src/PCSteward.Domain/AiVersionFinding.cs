@@ -160,6 +160,9 @@ public enum AiVersionReason
 
     /// <summary>Outside review item 11: the page is a release feed, read by code, and it lists no stable version of this app.</summary>
     FeedHasNoStableVersion = 23,
+
+    /// <summary>ADR-038 "First use": the model used its whole output limit, thinking included, before it finished answering.</summary>
+    OutputLimitReached = 24,
 }
 
 /// <summary>How a finding's page version was read. Stored as its number.</summary>

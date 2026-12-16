@@ -42,8 +42,12 @@ public sealed class AdvisoryAiSetupTests
 #if PCSTEWARD_AI_FIRST_LIVE_TEST
         // Task 71: the one-request test build offers the candidate for the first live test only.
         Assert.AreEqual(AdvisoryAiAvailabilityState.FirstLiveTestOnly, current.State);
-        Assert.AreSame(AdvisoryAiFirstLiveTestBuild.Candidate, current.Model);
+        Assert.AreSame(AdvisoryAiFirstLiveTestBuild.TestModel, current.Model);
+#if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
+        Assert.AreEqual(AdvisoryAiProviderId.Anthropic, current.Provider?.Id);
+#else
         Assert.AreEqual(AdvisoryAiProviderId.OpenAI, current.Provider?.Id);
+#endif
         Assert.AreEqual("First live test only", AdvisoryAiSettingsPresenter.PresentAvailability(current).AvailabilityTitle);
 #else
         Assert.AreEqual(AdvisoryAiAvailabilityState.NoReviewedModel, current.State);

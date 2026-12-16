@@ -199,19 +199,19 @@ public sealed class AiVersionReviewFixesTests
         Assert.AreEqual(1, score.Unknown);
     }
 
-    // ---- Item 5: Claude always asks for low effort ----
+    // ---- Item 5, as changed by the owner on 2026-12-10: Claude always asks for high effort ----
 
     [TestMethod]
     [TestCategory("FR-AIV-07")]
-    public void AClaudeRequestMustAskForLowEffort()
+    public void AClaudeRequestMustAskForHighEffort()
     {
         AiVersionLookupInput input = AiVersionLookupInput.Create("Example Editor", "Example Ltd", new Uri("https://example.com"), ["Example Editor 1.0.0"], null)!;
         Assert.AreEqual(AiVersionRequestProblem.None, AiVersionLookupRequest.TryBuild("k", input, AiVersionLookupTests.Claude, AiVersionLookupLimits.Defaults, new(2_000_000), out AiVersionLookupRequest? request));
-        StringAssert.Contains(request!.BodyText, "\"effort\":\"low\"");
-        foreach (string? effort in new[] { "medium", "high", null })
+        StringAssert.Contains(request!.BodyText, "\"effort\":\"high\"");
+        foreach (string? effort in new[] { "low", "medium", "max", null })
         {
             AdvisoryAiModelProfile other = AiVersionLookupTests.Claude with { ReasoningEffort = effort };
-            Assert.AreEqual(AiVersionRequestProblem.EffortNotLow, AiVersionLookupRequest.TryBuild("k", input, other, AiVersionLookupLimits.Defaults, new(2_000_000), out _), effort ?? "none");
+            Assert.AreEqual(AiVersionRequestProblem.WrongEffort, AiVersionLookupRequest.TryBuild("k", input, other, AiVersionLookupLimits.Defaults, new(2_000_000), out _), effort ?? "none");
         }
     }
 
