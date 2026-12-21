@@ -99,7 +99,7 @@ public sealed class CeEvidenceReportTests
 
     private static AiVersionFinding Finding(string key, AiVersionVerdict verdict, string installed, string page) =>
         new(key, verdict, AiVersionReason.None, installed, page, "Example " + page, AiVersionSourceOrigin.AppUpdateInfoUrl, new Uri("https://www.example.com/download"),
-            new Uri("https://www.example.com/download"), CheckedAt, 200, new string('a', 64), "claude-opus-5-5", CheckedAt) { ReadBy = AiVersionReadMethod.ModelQuote };
+            new Uri("https://www.example.com/download"), CheckedAt, 200, new string('a', 64), "claude-opus-5-6", CheckedAt) { ReadBy = AiVersionReadMethod.ModelQuote };
 
     [TestMethod]
     [TestCategory("FR-CE-10")]

@@ -129,7 +129,8 @@ public static class AdvisoryAiSetupText
         [
             $"Nothing is sent until you approve it. Each request shows exactly what goes to {provider.Name} at {provider.Endpoint.Host}, and you can edit or remove any of it first.",
             $"Each request is charged to your own {provider.Name} account. PC Steward reserves the most a request could cost against your limits before sending it, at the prices you confirm for your key's project.",
-            $"PC Steward asks {provider.Name} not to store the answer. That isn't a promise that {provider.Name} keeps nothing: it may keep data for abuse monitoring. Read {provider.Name}'s data controls at {provider.DataControlsPage}.",
+            (provider.StorageNote ?? $"PC Steward asks {provider.Name} not to store the answer. That isn't a promise that {provider.Name} keeps nothing: it may keep data for abuse monitoring.") +
+                $" Read {provider.Name}'s data controls at {provider.DataControlsPage}.",
             $"Your key is saved in Windows Credential Manager for your Windows account on this PC, as {provider.CredentialTarget}. It is never shown, and saving it makes no request and costs nothing.",
             "Uninstalling PC Steward doesn't remove the key. Disconnect, or use Factory reset, before removing the app. Removing the key here doesn't cancel it at " + provider.Name + ".",
             ExternalRestoreLimitation

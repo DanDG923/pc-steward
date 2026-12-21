@@ -91,6 +91,14 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: Claude Opus 5.6 (2026-12-21)
+
+`FR-AIV-07`, `FR-AIV-08`, `FR-AI-03`, ADR-038 revision 4 and ADR-028 addendum A3 (retention); [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).
+
+- `AiVersionLookupTests.TheClaudeCandidateIsCoherentAndReviewedOnlyInTheClaudeTestBuild` and `AdvisoryAiTask71CandidateTests`: the Claude test build's one reviewed model is `claude-opus-5-6`.
+- `AdvisoryAiFirstLiveTestBuildBoundaryTests`: the workflow offers only `gpt-6.1-sol` and `claude-opus-5-6`, Claude from v3/ce-plus only.
+- `AdvisoryAiSetupTests.AnthropicsDisclosureSaysWhatItKeepsAndNeverThatItWasAskedNotToStore` and `AiVersionLookupApplicationTests.ThePreviewSaysWhatWillBeSentWhatItMayCostAndWhyTheRestWont`: the connect dialog and the run preview say Anthropic keeps requests and answers for 30 days.
+
 # AI check for outdated apps: accepted, high effort and the Claude test build (2026-12-10)
 
 `FR-AIV-07`, `FR-AIV-08`, `FR-AIV-09`, ADR-038 (accepted 2026-12-10, rules 22-23) and ADR-028 addendum A3 (accepted); [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).

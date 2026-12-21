@@ -251,8 +251,8 @@ public static class AdvisoryAiBuildPolicy
 /// candidates as inert data that nothing offers.
 /// <para>
 /// ADR-038 "First use": the Claude variant also sets <c>PCStewardAiFirstLiveTestClaude=true</c> (the script's <c>-Claude</c>
-/// switch), which defines <c>PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE</c> and makes Claude Opus 5.5 at high effort
-/// (<see cref="AiVersionLookupModels.ClaudeOpus55Candidate"/>) the one reviewed model in place of <see cref="Candidate"/>. It is the
+/// switch), which defines <c>PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE</c> and makes Claude Opus 5.6 at high effort
+/// (<see cref="AiVersionLookupModels.ClaudeOpus56Candidate"/>) the one reviewed model in place of <see cref="Candidate"/>. It is the
 /// same test build in every other way: same mark, same refusals, same envelope.
 /// </para>
 /// </summary>
@@ -268,9 +268,9 @@ public static class AdvisoryAiFirstLiveTestBuild
     public static bool IsTestBuild => false;
 #endif
 
-    /// <summary>The test build's one reviewed model: Claude Opus 5.5 in the Claude variant, otherwise the Task 69 candidate.</summary>
+    /// <summary>The test build's one reviewed model: Claude Opus 5.6 in the Claude variant, otherwise the Task 69 candidate.</summary>
 #if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
-    public static AdvisoryAiModelProfile TestModel => AiVersionLookupModels.ClaudeOpus55Candidate;
+    public static AdvisoryAiModelProfile TestModel => AiVersionLookupModels.ClaudeOpus56Candidate;
 #else
     public static AdvisoryAiModelProfile TestModel => Candidate;
 #endif

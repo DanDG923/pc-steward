@@ -16,8 +16,8 @@ public sealed class AiVersionLookupApplicationTests
 {
     private const string Key = "sk-ant-synthetic-not-a-real-key-0123456789";
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 21, 0, 0, TimeSpan.Zero);
-    private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus55Candidate;
-    private static readonly AdvisoryAiTariff Tariff = new(1, "claude-opus-5-5", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
+    private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus56Candidate;
+    private static readonly AdvisoryAiTariff Tariff = new(1, "claude-opus-5-6", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
     private static readonly string[] ExpectedNotSent = ["Blank Tool: Its page shows no version number.", "No Page App: The app names no web page, and you haven't saved one."];
     private static readonly string[] ExpectedResultOrder = ["Beta Tool", "Alpha", "Gamma"];
     private static readonly string[] ProfileHeaders = ["Authorization", "anthropic-version", "Accept", "User-Agent", "Content-Type", "Content-Length"];
@@ -231,7 +231,7 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionLookupRequest request = Request();
         await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync();
         FakeNetwork answered = new(_ => Respond(HttpStatusCode.OK, """
-            {"id":"msg_10","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"{\"result\":\"unknown\"}"}],
+            {"id":"msg_10","type":"message","role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"{\"result\":\"unknown\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":60}}
             """, "application/json"));
 
@@ -313,7 +313,7 @@ public sealed class AiVersionLookupApplicationTests
     {
         AiVersionLookupRequest request = Request();
         FakeNetwork network = new(_ => Respond(HttpStatusCode.OK, """
-            {"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"{\"result\":\"unknown\"}"}],
+            {"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-6","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"{\"result\":\"unknown\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":60}}
             """, "application/json"));
         AiVersionModelReply reply = await AskAsync(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);
@@ -339,9 +339,9 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual(AiVersionModelOutcome.Failed, await Ask(_ => Redirect("https://api.anthropic.com/v1/other")));
         Assert.AreEqual(AiVersionModelOutcome.Failed, await Ask(_ => Respond(HttpStatusCode.TooManyRequests, "{}", "application/json")));
         Assert.AreEqual(AiVersionModelOutcome.NoUsableAnswer, await Ask(_ => Respond(HttpStatusCode.OK,
-            """{"id":"m","type":"message","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t","name":"x","input":{}}],"stop_reason":"tool_use"}""", "application/json")));
+            """{"id":"m","type":"message","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t","name":"x","input":{}}],"stop_reason":"tool_use"}""", "application/json")));
         Assert.AreEqual(AiVersionModelOutcome.RanOutOfOutput, await Ask(_ => Respond(HttpStatusCode.OK,
-            """{"id":"m","type":"message","model":"claude-opus-5-5","content":[{"type":"text","text":"x"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}""", "application/json")));
+            """{"id":"m","type":"message","model":"claude-opus-5-6","content":[{"type":"text","text":"x"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}""", "application/json")));
     }
 
     // ---- Outside review fixes (2026-12-08) ----
@@ -430,9 +430,10 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionPreviewView view = AiVersionCheckPresentation.Preview(preview, AiVersionLookupApps.Coverage([.. apps]), names);
 
         Assert.IsTrue(view.CanSend);
-        Assert.AreEqual("1 app will be sent to claude-opus-5-5.", view.Heading);
+        Assert.AreEqual("1 app will be sent to claude-opus-5-6.", view.Heading);
         StringAssert.StartsWith(view.Cost, "Worst case for this run: " + preview.Plan.WorstCase.ToDollarString() + " of your $2.00 cap.");
         Assert.AreEqual("Of 3 apps no update source knows, 2 have a page PC Steward may read (2 named by the app itself, 0 you saved).", view.Coverage);
+        Assert.AreEqual(AdvisoryAiExplainText.Retention(AdvisoryAiProviders.Anthropic), view.Storage, "The owner sees what Anthropic keeps before approving.");
         AiVersionPreviewRow row = view.ToSend.Single();
         Assert.AreEqual("Example Editor", row.AppName);
         Assert.AreEqual("editor.example.com, the app's own update page (the part after \"?\" was left off)", row.Page);
@@ -508,7 +509,7 @@ public sealed class AiVersionLookupApplicationTests
     {
         AiVersionLookupRequest request = Request();
         FakeNetwork network = new(_ => Respond(HttpStatusCode.OK, """
-            {"id":"msg_02","type":"message","role":"assistant","model":"claude-opus-5-5",
+            {"id":"msg_02","type":"message","role":"assistant","model":"claude-opus-5-6",
              "content":[{"type":"thinking","thinking":"","signature":"EqQBCkYIBxgCKkA"},{"type":"thinking","thinking":"","signature":"Eq2"},
                         {"type":"text","text":"{\"result\":\"found\",\"version\":\"2.0.0\",\"quote\":\"Example App 2.0.0\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":1500,"output_tokens":412}}
@@ -520,7 +521,7 @@ public sealed class AiVersionLookupApplicationTests
 
         // Thinking that runs into the output limit leaves no answer: Unknown, with the usage kept for sizing the limit.
         FakeNetwork cutOff = new(_ => Respond(HttpStatusCode.OK, """
-            {"id":"msg_03","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"","signature":"s"}],
+            {"id":"msg_03","type":"message","role":"assistant","model":"claude-opus-5-6","content":[{"type":"thinking","thinking":"","signature":"s"}],
              "stop_reason":"max_tokens","usage":{"input_tokens":1500,"output_tokens":1024}}
             """, "application/json"));
         AiVersionModelReply stopped = await AskAsync(new FakeKeys(), cutOff, AdvisoryAiPaidRequestMode.Ordinary, [Claude], request);

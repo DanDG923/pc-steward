@@ -13,9 +13,9 @@ namespace PCSteward.Domain.UnitTests;
 public sealed class AiVersionLookupTests
 {
     internal static readonly DateTimeOffset Now = new(2026, 12, 8, 21, 0, 0, TimeSpan.Zero);
-    internal static AdvisoryAiModelProfile Claude => AiVersionLookupModels.ClaudeOpus55Candidate;
+    internal static AdvisoryAiModelProfile Claude => AiVersionLookupModels.ClaudeOpus56Candidate;
 
-    internal static AdvisoryAiTariff ClaudeTariff { get; } = new(1, "claude-opus-5-5", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
+    internal static AdvisoryAiTariff ClaudeTariff { get; } = new(1, "claude-opus-5-6", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
 
     internal static AiVersionLookupRequest RequestFor(string page, string appName = "Example Editor", AiVersionPageKind kind = AiVersionPageKind.Html)
     {
@@ -222,7 +222,7 @@ public sealed class AiVersionLookupTests
         using JsonDocument body = JsonDocument.Parse(request!.BodyText);
         JsonElement root = body.RootElement;
         CollectionAssert.AreEquivalent(new[] { "model", "max_tokens", "system", "messages", "output_config" }, root.EnumerateObject().Select(p => p.Name).ToArray());
-        Assert.AreEqual("claude-opus-5-5", root.GetProperty("model").GetString());
+        Assert.AreEqual("claude-opus-5-6", root.GetProperty("model").GetString());
         Assert.AreEqual(2048, root.GetProperty("max_tokens").GetInt32());
         Assert.AreEqual(AiVersionLookupInstructions.Text, root.GetProperty("system").GetString());
         Assert.AreEqual("high", root.GetProperty("output_config").GetProperty("effort").GetString());
@@ -309,7 +309,7 @@ public sealed class AiVersionLookupTests
         Assert.AreEqual("https://www.example.com/download", finding.RequestedUrl!.AbsoluteUri);
         Assert.AreEqual(Now, finding.FetchedAtUtc);
         Assert.AreEqual(new string('a', 64), finding.PageSha256);
-        Assert.AreEqual("claude-opus-5-5", finding.ModelId);
+        Assert.AreEqual("claude-opus-5-6", finding.ModelId);
         Assert.IsFalse(finding.IsActionable);
     }
 
@@ -387,10 +387,10 @@ public sealed class AiVersionLookupTests
         AdvisoryAiModelProfile gpt = AdvisoryAiFirstLiveTestBuild.Candidate;
         AdvisoryAiModelProfile sonnet = Claude with { ModelId = "claude-sonnet-5-5" };
         IReadOnlyList<AdvisoryAiModelProfile> both = AiVersionLookupModels.Available([gpt, sonnet, Claude], [AdvisoryAiProviderId.OpenAI, AdvisoryAiProviderId.Anthropic]);
-        CollectionAssert.AreEqual(new[] { "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.1-sol" }, both.Select(model => model.ModelId).ToArray());
-        Assert.AreEqual("claude-opus-5-5", AiVersionLookupModels.Choose(both, null)!.ModelId);
+        CollectionAssert.AreEqual(new[] { "claude-opus-5-6", "claude-sonnet-5-5", "gpt-6.1-sol" }, both.Select(model => model.ModelId).ToArray());
+        Assert.AreEqual("claude-opus-5-6", AiVersionLookupModels.Choose(both, null)!.ModelId);
         Assert.AreEqual("gpt-6.1-sol", AiVersionLookupModels.Choose(both, "gpt-6.1-sol")!.ModelId);
-        Assert.AreEqual("claude-opus-5-5", AiVersionLookupModels.Choose(both, "a-model-no-longer-reviewed")!.ModelId);
+        Assert.AreEqual("claude-opus-5-6", AiVersionLookupModels.Choose(both, "a-model-no-longer-reviewed")!.ModelId);
 
         IReadOnlyList<AdvisoryAiModelProfile> openAiOnly = AiVersionLookupModels.Available([gpt, Claude], [AdvisoryAiProviderId.OpenAI]);
         Assert.AreEqual("gpt-6.1-sol", AiVersionLookupModels.Choose(openAiOnly, null)!.ModelId);
@@ -417,7 +417,7 @@ public sealed class AiVersionLookupTests
     {
         AiVersionLookupRequest one = RequestFor("<p>Example Editor 1.4.2</p>");
         MicroUsd worst = AdvisoryAiCost.Reservation(one.InputTokenUpperBound, one.Limits.MaximumOutputTokens, ClaudeTariff);
-        Assert.IsLessThan(100_000, worst.Value, "One Claude Opus 5.5 lookup's worst case stays under 10 cents.");
+        Assert.IsLessThan(100_000, worst.Value, "One Claude Opus 5.6 lookup's worst case stays under 10 cents.");
 
         AiVersionRunPlan plan = AiVersionRunPlan.Create(Enumerable.Repeat(one, 5), ClaudeTariff, AiVersionRunSettings.Defaults with { RunCap = new(worst.Value * 3) });
         Assert.HasCount(3, plan.Included);

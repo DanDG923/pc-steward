@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    # ADR-038 "First use": the Claude variant, with Claude Opus 5.5 (the AI version check's model) as the one reviewed model in
+    # ADR-038 "First use": the Claude variant, with Claude Opus 5.6 (the AI version check's model) as the one reviewed model in
     # place of the Task 69 candidate. Everything else is the same test build: same mark, refusals, envelope and checks.
     [switch]$Claude
 )
@@ -86,7 +86,7 @@ $manifest = [ordered]@{
     sourceCommit = $commit
     runId = [string]$env:GITHUB_RUN_ID
     buildProperty = $(if ($Claude) { 'PCStewardAiFirstLiveTest=true PCStewardAiFirstLiveTestClaude=true' } else { 'PCStewardAiFirstLiveTest=true' })
-    reviewedModel = $(if ($Claude) { 'claude-opus-5-5' } else { 'gpt-6.1-sol' })
+    reviewedModel = $(if ($Claude) { 'claude-opus-5-6' } else { 'gpt-6.1-sol' })
     paidRequests = 'FirstLiveTest'
     openAiPackage = [ordered]@{ version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'OpenAI.dll')).ProductVersion; sha256 = $openAi.sha256 }
     files = $files

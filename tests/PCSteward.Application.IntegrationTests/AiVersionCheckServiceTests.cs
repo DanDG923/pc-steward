@@ -12,7 +12,7 @@ namespace PCSteward.Application.IntegrationTests;
 public sealed class AiVersionCheckServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 20, 0, 0, TimeSpan.Zero);
-    private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus55Candidate;
+    private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus56Candidate;
     private static readonly string[] ExpectedCandidates = ["editor", "nopub"];
 
     [TestMethod]

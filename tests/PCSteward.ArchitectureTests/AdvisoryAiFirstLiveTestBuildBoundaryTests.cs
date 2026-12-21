@@ -61,9 +61,9 @@ public sealed class AdvisoryAiFirstLiveTestBuildBoundaryTests
         StringAssert.Contains(build, "on:" + nl + "  workflow_dispatch:" + nl + "    inputs:" + nl);
         Assert.IsFalse(Regex.IsMatch(build, @"^\s*(push|pull_request|pull_request_target|schedule|workflow_run|release):", RegexOptions.Multiline), "on demand only");
         // The OpenAI build only from phase/4-beta; the ADR-038 Claude variant only from v3/ce-plus; no other model at all.
-        StringAssert.Contains(build, "if ($env:MODEL -cne 'gpt-6.1-sol' -and $env:MODEL -cne 'claude-opus-5-5') { throw ");
+        StringAssert.Contains(build, "if ($env:MODEL -cne 'gpt-6.1-sol' -and $env:MODEL -cne 'claude-opus-5-6') { throw ");
         StringAssert.Contains(build, "if ($env:MODEL -ceq 'gpt-6.1-sol' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/phase/4-beta')) { throw ");
-        StringAssert.Contains(build, "if ($env:MODEL -ceq 'claude-opus-5-5' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/v3/ce-plus')) { throw ");
+        StringAssert.Contains(build, "if ($env:MODEL -ceq 'claude-opus-5-6' -and ($env:REF_TYPE -cne 'branch' -or $env:REF -cne 'refs/heads/v3/ce-plus')) { throw ");
         StringAssert.Contains(build, "permissions:" + nl + "  contents: read");
         Assert.AreEqual(1, Regex.Count(build, @"permissions:"), "no job asks for more than a read-only token");
         Assert.IsFalse(build.Contains("secrets.", StringComparison.Ordinal), "no secret reaches the test build");

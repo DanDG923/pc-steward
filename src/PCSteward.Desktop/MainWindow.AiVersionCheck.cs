@@ -260,6 +260,7 @@ public sealed partial class MainWindow
         StackPanel body = new() { Spacing = StewardSpacing.Small };
         body.Children.Add(Wrapped(view.Heading));
         body.Children.Add(Wrapped(view.Cost));
+        if (view.Storage is { } storage) body.Children.Add(Wrapped(storage));
         body.Children.Add(Wrapped(view.Coverage));
         body.Children.Add(StewardVisuals.InformationBanner("A guide only", "Results never offer an update and never pass a Cyber Essentials check.", "neutral"));
         if (view.ToSend.Count != 0)
