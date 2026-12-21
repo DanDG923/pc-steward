@@ -130,6 +130,15 @@ public sealed class AiVersionLookupBoundaryTests
             Assert.IsFalse(page.Contains(forbidden, StringComparison.Ordinal), forbidden);
         // A run sends only inside the exclusive data-operation lease, after the owner approved the preview.
         StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunAsync(preview, token)");
+        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunComparisonAsync(comparison, token)");
+
+        // FR-AIV-09: the WinGet comparison saves scores only; it never saves a finding, so it can't reach the results or the CE notes.
+        string service = Source("PCSteward.Application", "AiVersionCheckService.cs");
+        int comparison = service.IndexOf("RunComparisonAsync(AiVersionComparisonRun", StringComparison.Ordinal);
+        Assert.IsGreaterThan(-1, comparison);
+        string body = service[comparison..service.IndexOf("\n    }", comparison, StringComparison.Ordinal)];
+        StringAssert.Contains(body, "SaveShadowResultsAsync(");
+        Assert.IsFalse(body.Contains("SaveFindingsAsync(", StringComparison.Ordinal));
     }
 
     private static readonly string[] ForbiddenInStore =

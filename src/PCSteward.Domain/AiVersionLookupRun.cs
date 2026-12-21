@@ -218,3 +218,66 @@ public sealed record AiVersionAccuracyReport(AiVersionShadowScore WingetShadow, 
         return (AiVersionShadowScore.Of(outcomes), unclear);
     }
 }
+
+/// <summary>
+/// FR-AIV-09 (ADR-038 rule 20): the WinGet comparison sample. An app is in it when WinGet's own source gave the latest version the
+/// last check trusted for it: a mapping to WinGet with a version, on an app whose status is up to date or a verified update. That
+/// version is the reference; it never reaches the model (only the app's name, publisher, page host and excerpts do).
+/// </summary>
+public static class AiVersionShadowSample
+{
+    /// <summary>The WinGet source's id, as the scan records it.</summary>
+    public const string WingetSourceId = "winget";
+
+    /// <summary>WinGet's latest version for <paramref name="item"/>, or null when the app isn't in the comparison sample.</summary>
+    public static string? WingetVersion(UpdateIntelligenceItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.Status is not (UpdateIntelligenceStatus.Current or UpdateIntelligenceStatus.VerifiedUpdate)) return null;
+        if (item.Mapping is not { } mapping || !string.Equals(mapping.SourceId, WingetSourceId, StringComparison.OrdinalIgnoreCase)) return null;
+        string? version = mapping.CandidateVersion?.Trim();
+        return string.IsNullOrEmpty(version) || version.Length > 128 ? null : version;
+    }
+}
+
+/// <summary>
+/// FR-AIV-09: one app's result in the WinGet comparison run, scored against WinGet's version the same way as the hand-checked
+/// sample. It is kept apart from findings: it is never shown as an app's result, never a Cyber Essentials note, never actionable.
+/// </summary>
+public sealed record AiVersionShadowResult(
+    string StableProductKey,
+    string WingetVersion,
+    AiVersionShadowOutcome Outcome,
+    AiVersionVerdict Verdict,
+    AiVersionReason Reason,
+    string? PageVersion,
+    string? ModelId,
+    long? OutputTokens,
+    DateTimeOffset CheckedAtUtc)
+{
+    /// <summary>
+    /// Scores <paramref name="finding"/> against <paramref name="wingetVersion"/>. An Unknown finding scores as Unknown even when it
+    /// kept the version it rejected, as for the hand-checked sample. An app that was never asked about (over the run's cap, or refused
+    /// by the budget, the test envelope or a stop) measured nothing, so it gives null and is left out of the score.
+    /// </summary>
+    public static AiVersionShadowResult? Score(AiVersionFinding finding, string wingetVersion)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+        ArgumentException.ThrowIfNullOrWhiteSpace(wingetVersion);
+        if (!IsMeasured(finding.Reason)) return null;
+        string? pageVersion = finding.Verdict != AiVersionVerdict.Unknown ? finding.PageVersion : null;
+        return new(finding.StableProductKey, wingetVersion, AiVersionShadowScore.Score(pageVersion, wingetVersion), finding.Verdict, finding.Reason,
+            finding.PageVersion, finding.ModelId, finding.ModelOutputTokens, finding.CheckedAtUtc);
+    }
+
+    /// <summary>False for an app that ended as Unknown only because it was never asked about.</summary>
+    public static bool IsMeasured(AiVersionReason reason) => reason is not (AiVersionReason.ModelNotAsked or AiVersionReason.OverRunCap);
+
+    /// <summary>The score of each app's newest result.</summary>
+    public static AiVersionShadowScore ScoreOf(IEnumerable<AiVersionShadowResult> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        return AiVersionShadowScore.Of(results.GroupBy(result => result.StableProductKey, StringComparer.Ordinal)
+            .Select(group => group.OrderBy(result => result.CheckedAtUtc).Last().Outcome));
+    }
+}

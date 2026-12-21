@@ -19,6 +19,12 @@ public sealed record AiVersionPreviewView(string Heading, string Cost, string Co
 /// <summary>One app's result after a run, with the evidence it rests on.</summary>
 public sealed record AiVersionResultRow(string AppName, string Result, string? Evidence, AiVersionCeEffect Effect);
 
+/// <summary>FR-AIV-09: one app in the WinGet comparison: what the page said beside what WinGet has.</summary>
+public sealed record AiVersionComparisonRow(string AppName, string Result, string Detail, AiVersionShadowOutcome Outcome);
+
+/// <summary>FR-AIV-09: the WinGet comparison's score in words, and its apps, disagreements first.</summary>
+public sealed record AiVersionComparisonView(string Coverage, string? Summary, IReadOnlyList<AiVersionComparisonRow> Rows);
+
 /// <summary>
 /// FR-AIV-08 to FR-AIV-10: the words the AI check's page shows. Pure: the desktop page only lays these out. Nothing here can start a
 /// fetch or a request; approving the preview is the desktop's single action, and it sends exactly the plan's bytes.
@@ -80,6 +86,12 @@ public static class AiVersionCheckPresentation
     {
         ArgumentNullException.ThrowIfNull(preview);
         ArgumentNullException.ThrowIfNull(coverage);
+        return Preview(preview, $"Of {Count(coverage.Apps, "app", "apps")} no update source knows, {coverage.WithPage} {(coverage.WithPage == 1 ? "has" : "have")} a page PC Steward may read " +
+            $"({coverage.DeclaredUsable} named by the app itself, {coverage.OwnerSaved} you saved).", appNames);
+    }
+
+    private static AiVersionPreviewView Preview(AiVersionRunPreview preview, string coverageText, IReadOnlyDictionary<string, string> appNames)
+    {
         ArgumentNullException.ThrowIfNull(appNames);
         string Name(string key) => appNames.TryGetValue(key, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : "An app";
 
@@ -100,8 +112,6 @@ public static class AiVersionCheckPresentation
             ? NothingToSend
             : $"{Count(toSend.Count, "app", "apps")} will be sent to {preview.Model.ModelId}." + (fromFeeds == 0 ? string.Empty : $" {Count(fromFeeds, "app was", "apps were")} read from a release feed without AI.");
         string cost = $"Worst case for this run: {preview.Plan.WorstCase.ToDollarString()} of your {preview.Plan.Cap.ToDollarString()} cap. Each request is reserved from your AI spending limits before it is sent.";
-        string coverageText = $"Of {Count(coverage.Apps, "app", "apps")} no update source knows, {coverage.WithPage} {(coverage.WithPage == 1 ? "has" : "have")} a page PC Steward may read " +
-            $"({coverage.DeclaredUsable} named by the app itself, {coverage.OwnerSaved} you saved).";
         return new(heading, cost, coverageText, toSend, notSent, toSend.Count != 0)
         {
             Storage = toSend.Count != 0 && AdvisoryAiProviders.Find(preview.Model.Provider) is { } provider ? AdvisoryAiExplainText.Retention(provider) : null,
@@ -129,13 +139,69 @@ public static class AiVersionCheckPresentation
         return [.. rows.OrderByDescending(row => row.Effect == AiVersionCeEffect.ConfirmNewerAgeUnknown).ThenBy(row => row.AppName, StringComparer.CurrentCultureIgnoreCase)];
     }
 
+    public const string ComparisonTitle = "How accurate is it?";
+
+    public const string ComparisonDescription =
+        "PC Steward can run the same check on apps WinGet already knows and count how often the page and WinGet agree. It's a test of the check, not a result for those apps: " +
+        "nothing changes how they're updated. Apps WinGet knows tend to have tidy pages, so expect it to do worse on apps no update source knows.";
+
+    /// <summary>FR-AIV-09: the comparison's preview: the same words as a check's, over the comparison's own apps.</summary>
+    public static AiVersionPreviewView ComparisonPreview(AiVersionRunPreview preview, AiVersionComparisonState comparison)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        ArgumentNullException.ThrowIfNull(comparison);
+        return Preview(preview, ComparisonCoverage(comparison), comparison.AppNames);
+    }
+
+    /// <summary>FR-AIV-09: the comparison's score and apps. The summary is null until something has been compared.</summary>
+    public static AiVersionComparisonView Comparison(AiVersionComparisonState comparison)
+    {
+        ArgumentNullException.ThrowIfNull(comparison);
+        AiVersionShadowScore score = AiVersionShadowResult.ScoreOf(comparison.Results);
+        int withoutAi = comparison.Results.Count(result => result.Outcome != AiVersionShadowOutcome.Unknown && result.ModelId is null);
+        string? summary = score.Total == 0
+            ? null
+            : $"{Count(score.Total, "app", "apps")} compared: {score.Agrees} agreed with WinGet, {score.Disagrees} disagreed, {score.Unknown} unknown." +
+              (score.AgreementPercent is int percent ? $" When the check named a version, it agreed {percent}% of the time." : string.Empty) +
+              (withoutAi == 0 ? string.Empty : $" {Count(withoutAi, "version was", "versions were")} read from a release feed without AI.");
+        IReadOnlyList<AiVersionComparisonRow> rows = [.. comparison.Results
+            .Select(result => new AiVersionComparisonRow(
+                comparison.AppNames.TryGetValue(result.StableProductKey, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : "An app no longer in the comparison",
+                ComparisonResult(result), ComparisonDetail(result), result.Outcome))
+            .OrderBy(row => row.Outcome switch { AiVersionShadowOutcome.Disagrees => 0, AiVersionShadowOutcome.Unknown => 1, _ => 2 })
+            .ThenBy(row => row.AppName, StringComparer.CurrentCultureIgnoreCase)];
+        return new(ComparisonCoverage(comparison), summary, rows);
+    }
+
+    private static string ComparisonCoverage(AiVersionComparisonState comparison) =>
+        $"WinGet gives the latest version of {Count(comparison.WingetApps, "app", "apps")} here; {comparison.Apps.Count} {(comparison.Apps.Count == 1 ? "has" : "have")} a page PC Steward may read. " +
+        $"One run compares up to {AiVersionRunSettings.Defaults.MaximumApps}, starting with those not compared yet.";
+
+    private static string ComparisonResult(AiVersionShadowResult result) => result.Outcome switch
+    {
+        AiVersionShadowOutcome.Agrees => $"The page showed {result.PageVersion}; WinGet had {result.WingetVersion}.",
+        AiVersionShadowOutcome.Disagrees => $"The page showed {result.PageVersion}; WinGet had {result.WingetVersion}. Check the maker's site to see which was right: WinGet can be behind too.",
+        _ => $"{ReasonText(result.Reason)} WinGet had {result.WingetVersion}.",
+    };
+
+    private static string ComparisonDetail(AiVersionShadowResult result)
+    {
+        string day = result.CheckedAtUtc.UtcDateTime.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + ".";
+        if (Tokens(result.OutputTokens) is { } tokens) return day + " " + tokens;
+        return result.Outcome != AiVersionShadowOutcome.Unknown && result.ModelId is null ? day + " Read from its release feed, without AI." : day;
+    }
+
+    /// <summary>
+    /// ADR-038 "First use": the owner records how much of the output limit high effort used, thinking included, also when the reply
+    /// ran out or was refused and the result is Unknown.
+    /// </summary>
+    private static string? Tokens(long? outputTokens) => outputTokens is long used and >= 0
+        ? Count(used > int.MaxValue ? int.MaxValue : (int)used, "output token", "output tokens") + " used, thinking included."
+        : null;
+
     private static string? Evidence(AiVersionFinding finding)
     {
-        // ADR-038 "First use": the owner records how much of the output limit high effort used, thinking included, also when the
-        // reply ran out or was refused and the finding is Unknown.
-        string? tokens = finding.ModelOutputTokens is long used and >= 0
-            ? Count(used > int.MaxValue ? int.MaxValue : (int)used, "output token", "output tokens") + " used, thinking included."
-            : null;
+        string? tokens = Tokens(finding.ModelOutputTokens);
         if (finding.FinalUrl is not { } url || finding.FetchedAtUtc is not { } fetched) return tokens;
         string day = fetched.UtcDateTime.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
         string how = finding.ReadBy switch

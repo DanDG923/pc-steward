@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         StewardWrapPanel actions = StewardVisuals.ActionRow();
         Button prepare = StewardVisuals.PrimaryButton("Prepare a check…", "(shows each page and exactly what would be sent; nothing is sent until you approve it)");
         prepare.IsEnabled = check.CanCheck && !aiVersionBusy && !ceChecking && !ceFixing && state.Apps.Count != 0;
-        prepare.Click += async (_, _) => await PrepareAiVersionCheckAsync(check, state, prepare);
+        prepare.Click += async (_, _) => await PrepareAiVersionCheckAsync(check, state, prepare, compareWithWinget: false);
         actions.Children.Add(prepare);
         Button save = StewardVisuals.ActionButton("Save a page for an app…", "(PC Steward reads this page instead of the one the app names)");
         save.IsEnabled = !aiVersionBusy && state.Apps.Count != 0;
@@ -64,6 +64,46 @@ public sealed partial class MainWindow
             panel.Children.Add(StewardVisuals.InformationBanner("A guide only", "Each result keeps the app at Confirm on the checks above. Check the maker's site, and update the app yourself.", "neutral"));
             panel.Children.Add(StewardVisuals.ListCard([.. results.Take(100).Select(AiVersionResultElement)]));
         }
+        AddAiVersionComparison(panel, check, state);
+    }
+
+    /// <summary>
+    /// FR-AIV-09 (ADR-038 rule 20): the WinGet comparison: the same check on apps WinGet knows, scored against WinGet. Shown only where a
+    /// comparison can run or has run; its results are a measure of the check and never appear as an app's result.
+    /// </summary>
+    private void AddAiVersionComparison(StackPanel panel, AiVersionCheckService check, AiVersionCheckState state)
+    {
+        if (!check.CanCheck && state.Comparison.Results.Count == 0) return;
+        AiVersionComparisonView view = AiVersionCheckPresentation.Comparison(state.Comparison);
+        panel.Children.Add(SectionHeading(AiVersionCheckPresentation.ComparisonTitle, AutomationHeadingLevel.Level3));
+        panel.Children.Add(PageCopy(AiVersionCheckPresentation.ComparisonDescription));
+        panel.Children.Add(PageCopy(view.Coverage));
+        if (check.CanCheck)
+        {
+            StewardWrapPanel actions = StewardVisuals.ActionRow();
+            Button compare = StewardVisuals.ActionButton("Compare with WinGet…", "(shows each page and exactly what would be sent; nothing is sent until you approve it)");
+            compare.IsEnabled = !aiVersionBusy && !ceChecking && !ceFixing && state.Comparison.Apps.Count != 0;
+            compare.Click += async (_, _) => await PrepareAiVersionCheckAsync(check, state, compare, compareWithWinget: true);
+            actions.Children.Add(compare);
+            panel.Children.Add(actions);
+        }
+        if (view.Summary is not { } summary) return;
+        panel.Children.Add(PageCopy(summary));
+        panel.Children.Add(StewardVisuals.ListCard([.. view.Rows.Take(100).Select(AiVersionComparisonElement)]));
+    }
+
+    private static FrameworkElement AiVersionComparisonElement(AiVersionComparisonRow row)
+    {
+        bool disagrees = row.Outcome == AiVersionShadowOutcome.Disagrees;
+        string tone = disagrees ? "attention" : "neutral";
+        string label = row.Outcome switch
+        {
+            AiVersionShadowOutcome.Agrees => "Agrees",
+            AiVersionShadowOutcome.Disagrees => "Disagrees",
+            _ => "Unknown",
+        };
+        Border badge = StewardVisuals.Badge(label, disagrees ? "" : "", tone, $"{row.AppName}: {label}");
+        return StewardVisuals.RowCard("", row.AppName, $"{row.Result} {row.Detail}", badge, tone);
     }
 
     private static string AiVersionCoverageText(AiVersionCheckState state)
@@ -118,9 +158,10 @@ public sealed partial class MainWindow
     {
         if (aiVersionCheck is not AiVersionCheckService check || windowClosed) return;
         IReadOnlyList<AiVersionCandidateApp> candidates = AiVersionCheckService.Candidates(viewModel.AllRows, viewModel.UpdateItems);
+        IReadOnlyList<AiVersionShadowCandidate> wingetApps = AiVersionCheckService.ShadowCandidates(viewModel.AllRows, viewModel.UpdateItems);
         try
         {
-            aiVersionState = await DataOperationLease.RunReadAsync(token => check.LoadAsync(candidates, token), CancellationToken.None);
+            aiVersionState = await DataOperationLease.RunReadAsync(token => check.LoadAsync(candidates, wingetApps, token), CancellationToken.None);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -209,9 +250,10 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// FR-AIV-08: reads what a run would use, fetches the pages and builds the requests (nothing reaches a model), then shows the
-    /// preview. Approving it sends exactly those requests, inside the exclusive data-operation lease, and saves the findings.
+    /// preview. Approving it sends exactly those requests, inside the exclusive data-operation lease, and saves the findings, or, for
+    /// the WinGet comparison (FR-AIV-09), only the scores.
     /// </summary>
-    private async Task PrepareAiVersionCheckAsync(AiVersionCheckService check, AiVersionCheckState state, Button invoker)
+    private async Task PrepareAiVersionCheckAsync(AiVersionCheckService check, AiVersionCheckState state, Button invoker, bool compareWithWinget)
     {
         if (aiVersionBusy || !check.CanCheck) return;
         if (HasActiveOperation) { await ShowDataOperationUnavailableAsync(); return; }
@@ -221,21 +263,40 @@ public sealed partial class MainWindow
         try
         {
             AiVersionCheckReadiness ready;
-            try { ready = await DataOperationLease.RunReadAsync(token => check.ReadinessAsync(state, null, token), CancellationToken.None); }
+            try { ready = await DataOperationLease.RunReadAsync(token => compareWithWinget ? check.ComparisonReadinessAsync(state, null, token) : check.ReadinessAsync(state, null, token), CancellationToken.None); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { ready = AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.Unavailable); }
             if (!ready.CanPrepare) { aiVersionMessage = AiVersionCheckService.BlockText(ready.Block); return; }
 
             AiVersionRunPreview? preview;
             AiVersionPreviewView? view;
-            try { (preview, view) = await check.PrepareAsync(state, ready, CancellationToken.None); }
+            AiVersionComparisonRun? comparison = null;
+            try
+            {
+                if (compareWithWinget)
+                {
+                    (comparison, view) = await check.PrepareComparisonAsync(state, ready, CancellationToken.None);
+                    preview = comparison?.Preview;
+                }
+                else (preview, view) = await check.PrepareAsync(state, ready, CancellationToken.None);
+            }
             catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "PC Steward couldn't prepare the check just now. Nothing was sent."; return; }
             if (windowClosed || preview is null || view is null) return;
             aiVersionMessage = null;
-            if (!await ShowAiVersionPreviewAsync(preview, view)) { invoker.Focus(FocusState.Programmatic); return; }
+            if (!await ShowAiVersionPreviewAsync(preview, view, comparison)) { invoker.Focus(FocusState.Programmatic); return; }
             if (HasActiveOperation) { await ShowDataOperationUnavailableAsync(); return; }
 
             aiVersionMessage = "Asking Claude, one app at a time…";
             RenderAiVersionCheck();
+            if (comparison is not null)
+            {
+                IReadOnlyList<AiVersionShadowResult> compared;
+                try { compared = await DataOperationLease.RunAsync(token => check.RunComparisonAsync(comparison, token), CancellationToken.None); }
+                catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "The comparison didn't finish. Anything already sent is recorded in your AI spending."; return; }
+                aiVersionMessage = compared.Count == 0 ? "Nothing was compared: no request was sent." : $"Comparison finished: {compared.Count} {(compared.Count == 1 ? "app" : "apps")} compared with WinGet.";
+                AnnounceCompletion(OperationAnnouncements.Completed("Comparison with WinGet finished"), "ai-version-compared");
+                if (advisoryAiSetup is not null) await LoadAdvisoryAiAsync();
+                return;
+            }
             IReadOnlyList<AiVersionFinding> findings;
             try { findings = await DataOperationLease.RunAsync(token => check.RunAsync(preview, token), CancellationToken.None); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "The check didn't finish. Anything already sent is recorded in your AI spending."; return; }
@@ -255,14 +316,16 @@ public sealed partial class MainWindow
     /// FR-AIV-08 (ADR-038 rule 17; outside review item 13): one line per app to send, each expandable to its exact request body; the
     /// worst case against the cap; and why every other app isn't sent. Approve is never the default. Returns true to send.
     /// </summary>
-    private async Task<bool> ShowAiVersionPreviewAsync(AiVersionRunPreview preview, AiVersionPreviewView view)
+    private async Task<bool> ShowAiVersionPreviewAsync(AiVersionRunPreview preview, AiVersionPreviewView view, AiVersionComparisonRun? comparison)
     {
         StackPanel body = new() { Spacing = StewardSpacing.Small };
         body.Children.Add(Wrapped(view.Heading));
         body.Children.Add(Wrapped(view.Cost));
         if (view.Storage is { } storage) body.Children.Add(Wrapped(storage));
         body.Children.Add(Wrapped(view.Coverage));
-        body.Children.Add(StewardVisuals.InformationBanner("A guide only", "Results never offer an update and never pass a Cyber Essentials check.", "neutral"));
+        body.Children.Add(comparison is null
+            ? StewardVisuals.InformationBanner("A guide only", "Results never offer an update and never pass a Cyber Essentials check.", "neutral")
+            : StewardVisuals.InformationBanner("A test of the check", "WinGet already keeps these apps' versions. This only counts how often the page agrees; WinGet's version isn't sent.", "neutral"));
         if (view.ToSend.Count != 0)
         {
             body.Children.Add(SectionHeading("What will be sent", AutomationHeadingLevel.Level3));
@@ -291,7 +354,7 @@ public sealed partial class MainWindow
         ContentDialog dialog = new()
         {
             XamlRoot = Content.XamlRoot,
-            Title = "Check apps with AI",
+            Title = comparison is null ? AiVersionCheckPresentation.Title : "Compare with WinGet",
             Content = new ScrollViewer { Content = body },
             PrimaryButtonText = view.CanSend ? AiVersionCheckPresentation.SendLabel : string.Empty,
             CloseButtonText = view.CanSend ? "Cancel" : "Close",
@@ -300,8 +363,8 @@ public sealed partial class MainWindow
         bool send = await dialog.ShowAsync() == ContentDialogResult.Primary && view.CanSend;
         if (!send && !view.CanSend && preview.SettledWithoutModel.Count != 0)
         {
-            // Apps settled without AI (a release feed, or no page to read) are still findings: they are saved without asking a model.
-            await RunAiVersionWriteAsync(token => aiVersionCheck!.RunAsync(preview, token));
+            // Apps settled without AI (a release feed, or no page to read) still have a result: it is saved without asking a model.
+            await RunAiVersionWriteAsync(token => comparison is null ? aiVersionCheck!.RunAsync(preview, token) : aiVersionCheck!.RunComparisonAsync(comparison, token));
         }
         return send;
     }

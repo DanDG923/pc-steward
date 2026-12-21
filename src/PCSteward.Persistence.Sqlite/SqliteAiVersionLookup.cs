@@ -6,7 +6,7 @@ using PCSteward.Domain;
 namespace PCSteward.Persistence.Sqlite;
 
 /// <summary>
-/// FR-AIV-03 and FR-AIV-08: the AI version check's saved pages and findings. Additive tables, created if missing and deliberately
+/// FR-AIV-03, FR-AIV-08 and FR-AIV-09: the AI version check's saved pages, findings and WinGet comparison results. Additive tables, created if missing and deliberately
 /// not numbered (as the CE tables are), so a V2 build can still open the database. Rows are untrusted on read.
 /// </summary>
 public sealed partial class SqliteDatabase : IAiVersionLookupStore
@@ -26,7 +26,11 @@ public sealed partial class SqliteDatabase : IAiVersionLookupStore
             "CREATE TABLE IF NOT EXISTS ai_version_findings (id INTEGER PRIMARY KEY AUTOINCREMENT, stable_product_key TEXT NOT NULL, verdict INTEGER NOT NULL, reason INTEGER NOT NULL, " +
             "installed_version TEXT, page_version TEXT, quote TEXT, source_origin INTEGER, requested_url TEXT, final_url TEXT, fetched_at TEXT, http_status INTEGER, page_sha256 TEXT, " +
             "model_id TEXT, checked_at TEXT NOT NULL, read_by INTEGER NOT NULL, output_tokens INTEGER); " +
-            "CREATE INDEX IF NOT EXISTS ix_ai_version_findings_product ON ai_version_findings(stable_product_key, id);",
+            "CREATE INDEX IF NOT EXISTS ix_ai_version_findings_product ON ai_version_findings(stable_product_key, id); " +
+            // FR-AIV-09: the WinGet comparison run's scored results, kept apart from findings so they are never shown as an app's result.
+            "CREATE TABLE IF NOT EXISTS ai_version_shadow_results (id INTEGER PRIMARY KEY AUTOINCREMENT, stable_product_key TEXT NOT NULL, winget_version TEXT NOT NULL, " +
+            "outcome INTEGER NOT NULL, verdict INTEGER NOT NULL, reason INTEGER NOT NULL, page_version TEXT, model_id TEXT, output_tokens INTEGER, checked_at TEXT NOT NULL); " +
+            "CREATE INDEX IF NOT EXISTS ix_ai_version_shadow_results_product ON ai_version_shadow_results(stable_product_key, id);",
             cancellationToken, transaction);
 
     public async Task<AiVersionUrlProblem> SaveOwnerUrlAsync(string stableProductKey, string url, DateTimeOffset savedAtUtc, CancellationToken cancellationToken)
@@ -124,8 +128,75 @@ public sealed partial class SqliteDatabase : IAiVersionLookupStore
         await connection.OpenAsync(cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction();
         await CreateAiVersionLookupSchemaAsync(connection, transaction, cancellationToken);
-        await ExecuteAsync(connection, "DELETE FROM ai_version_findings;", cancellationToken, transaction);
+        await ExecuteAsync(connection, "DELETE FROM ai_version_findings; DELETE FROM ai_version_shadow_results;", cancellationToken, transaction);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveShadowResultsAsync(IReadOnlyList<AiVersionShadowResult> results, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        if (results.Count == 0) return;
+        foreach (AiVersionShadowResult result in results)
+        {
+            ProductKey(result.StableProductKey);
+            if (!IsConsistentShadow(result)) throw new ArgumentException("A comparison result must be consistent before it is saved.", nameof(results));
+        }
+        await using SqliteConnection connection = new(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction();
+        await CreateAiVersionLookupSchemaAsync(connection, transaction, cancellationToken);
+        foreach (AiVersionShadowResult result in results)
+        {
+            await ExecuteAsync(connection,
+                "INSERT INTO ai_version_shadow_results(stable_product_key,winget_version,outcome,verdict,reason,page_version,model_id,output_tokens,checked_at) " +
+                "VALUES ($key,$winget,$outcome,$verdict,$reason,$page,$model,$tokens,$checked);",
+                cancellationToken, transaction, ("$key", result.StableProductKey), ("$winget", result.WingetVersion), ("$outcome", (int)result.Outcome),
+                ("$verdict", (int)result.Verdict), ("$reason", (int)result.Reason), ("$page", Bounded(result.PageVersion)), ("$model", Bounded(result.ModelId)),
+                ("$tokens", result.OutputTokens), ("$checked", result.CheckedAtUtc.ToUniversalTime()));
+        }
+        await ExecuteAsync(connection, "DELETE FROM ai_version_shadow_results WHERE id NOT IN (SELECT id FROM ai_version_shadow_results ORDER BY id DESC LIMIT $limit);",
+            cancellationToken, transaction, ("$limit", MaximumAiVersionFindings));
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<AiVersionShadowResult>> GetLatestShadowResultsAsync(CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await OpenAiVersionLookupAsync(cancellationToken);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT stable_product_key,winget_version,outcome,verdict,reason,page_version,model_id,output_tokens,checked_at " +
+            "FROM ai_version_shadow_results WHERE id IN (SELECT MAX(id) FROM ai_version_shadow_results GROUP BY stable_product_key) ORDER BY stable_product_key LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", MaximumAiVersionFindings);
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        List<AiVersionShadowResult> results = [];
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (ReadShadowResult(reader) is { } result && IsConsistentShadow(result)) results.Add(result);
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// A comparison result read back, or about to be saved, counts only when its outcome is the one its versions give: an edited row
+    /// can't turn a disagreement or an Unknown into an agreement.
+    /// </summary>
+    private static bool IsConsistentShadow(AiVersionShadowResult result)
+    {
+        if (!Enum.IsDefined(result.Outcome) || !Enum.IsDefined(result.Verdict) || !Enum.IsDefined(result.Reason)) return false;
+        if (string.IsNullOrWhiteSpace(result.WingetVersion) || result.WingetVersion.Length > MaximumFindingTextLength) return false;
+        if (result.OutputTokens is < 0 || !AiVersionShadowResult.IsMeasured(result.Reason)) return false;
+        string? scored = result.Verdict != AiVersionVerdict.Unknown ? result.PageVersion : null;
+        return AiVersionShadowScore.Score(scored, result.WingetVersion) == result.Outcome;
+    }
+
+    private static AiVersionShadowResult? ReadShadowResult(SqliteDataReader reader)
+    {
+        if (StoredText(reader, 0) is not { } key || !IsProductKey(key) || StoredText(reader, 1) is not { } winget) return null;
+        if (StoredInteger(reader, 2) is not { } outcome || StoredInteger(reader, 3) is not { } verdict || StoredInteger(reader, 4) is not { } reason) return null;
+        if (outcome is < int.MinValue or > int.MaxValue || verdict is < int.MinValue or > int.MaxValue || reason is < int.MinValue or > int.MaxValue) return null;
+        if (StoredText(reader, 8) is not { } checkedText || Time(checkedText) is not { } checkedAt) return null;
+        string? page = StoredText(reader, 5), model = StoredText(reader, 6);
+        if (page is { Length: > MaximumFindingTextLength } || model is { Length: > MaximumFindingTextLength }) return null;
+        return new(key, winget, (AiVersionShadowOutcome)outcome, (AiVersionVerdict)verdict, (AiVersionReason)reason, page, model, StoredInteger(reader, 7), checkedAt);
     }
 
     private async Task<SqliteConnection> OpenAiVersionLookupAsync(CancellationToken cancellationToken)

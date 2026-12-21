@@ -459,6 +459,43 @@ public sealed class AiVersionLookupTests
         Assert.AreEqual(AccuracyOutcome.Agrees, AccuracyScoring.CompareVersions("1.4.2", "1.4.2.0"));
     }
 
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void OnlyAppsWhoseLatestVersionCameFromWinGetAreInTheComparisonSample()
+    {
+        static UpdateIntelligenceItem Item(UpdateIntelligenceStatus status, string source, string? version) =>
+            new("app", status, new(source, "Example.App", version, MappingConfidence.High, MappingOrigin.Automatic, "Test", false, [], VersionComparison.Compare(new("1.0", "1.0"))), "Test");
+
+        Assert.AreEqual("1.4.2", AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.Current, "winget", " 1.4.2 ")));
+        Assert.AreEqual("1.4.2", AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.VerifiedUpdate, "winget", "1.4.2")));
+        Assert.IsNull(AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.Unmanaged, "winget", "1.4.2")), "A mapping PC Steward didn't trust is no reference.");
+        Assert.IsNull(AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.Current, "chocolatey", "1.4.2")));
+        Assert.IsNull(AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.Current, "winget", " ")));
+        Assert.IsNull(AiVersionShadowSample.WingetVersion(Item(UpdateIntelligenceStatus.Current, "winget", new string('1', 129))));
+        Assert.IsNull(AiVersionShadowSample.WingetVersion(new("app", UpdateIntelligenceStatus.Unmanaged, null, "No update source")));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void AComparisonScoresWhatWasAskedAndLeavesOutWhatWasNot()
+    {
+        AiVersionFinding unknown = AiVersionFinding.UnknownFor("app", AiVersionReason.ModelSaidUnknown, "1.0", Now);
+        AiVersionFinding found = unknown with { Verdict = AiVersionVerdict.NewerVersionFound, Reason = AiVersionReason.None, PageVersion = "1.4.2", ModelId = Claude.ModelId, ModelOutputTokens = 700 };
+
+        AiVersionShadowResult agrees = AiVersionShadowResult.Score(found, "1.4.2.0")!;
+        Assert.AreEqual(AiVersionShadowOutcome.Agrees, agrees.Outcome);
+        Assert.AreEqual(700, agrees.OutputTokens);
+        Assert.AreEqual(AiVersionShadowOutcome.Disagrees, AiVersionShadowResult.Score(found, "1.5")!.Outcome);
+        Assert.AreEqual(AiVersionShadowOutcome.Unknown, AiVersionShadowResult.Score(unknown, "1.4.2")!.Outcome);
+        Assert.AreEqual(AiVersionShadowOutcome.Unknown, AiVersionShadowResult.Score(found with { Verdict = AiVersionVerdict.Unknown, Reason = AiVersionReason.PageVersionOlderThanInstalled }, "1.4.2")!.Outcome,
+            "A version the check rejected never counts as agreeing.");
+        Assert.IsNull(AiVersionShadowResult.Score(unknown with { Reason = AiVersionReason.ModelNotAsked }, "1.4.2"), "A request that wasn't sent measured nothing.");
+        Assert.IsNull(AiVersionShadowResult.Score(unknown with { Reason = AiVersionReason.OverRunCap }, "1.4.2"), "Nor did an app over the cap.");
+
+        AiVersionShadowScore score = AiVersionShadowResult.ScoreOf([agrees with { Outcome = AiVersionShadowOutcome.Disagrees, CheckedAtUtc = Now.AddDays(-1) }, agrees]);
+        Assert.AreEqual(new AiVersionShadowScore(1, 0, 0), score, "Only each app's newest result counts.");
+    }
+
     internal static AiVersionFinding Decide(AiVersionLookupRequest request, string? installed, string answer) =>
         AiVersionFindingRules.Decide(request, installed, Evidence, AiVersionAnswerReader.Read(answer), Now);
 

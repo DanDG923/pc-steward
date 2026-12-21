@@ -1,6 +1,6 @@
 # AI version check: host test on the owner's PC (Claude test build)
 
-**Purpose:** the first use of the AI check for outdated apps (ADR-038 rule 22 and 23): real Claude Opus 5.6 requests at high effort, on the owner's own "No update source" apps, inside the $1 first-live-test envelope. It records the hand-checked accuracy score, the output tokens each request used (thinking included), what it cost, and how the "Check apps with AI" section looks on Windows.
+**Purpose:** the first use of the AI check for outdated apps (ADR-038 rule 22 and 23): real Claude Opus 5.6 requests at high effort, on the owner's own "No update source" apps, inside the $1 first-live-test envelope. It records both accuracy scores (hand-checked, and compared with WinGet), the output tokens each request used (thinking included), what it cost, and how the "Check apps with AI" section looks on Windows.
 
 **What it is not:** a release, an install, or a change to any app. The Claude test build can't update apps, change the scheduled check, clear or reset data, or update itself. Every finding is a note; nothing is installed or offered.
 
@@ -41,7 +41,16 @@ It is framework-dependent: if Windows asks for the .NET 10 Desktop Runtime, inst
 2. Approve. The run sends exactly those requests, one at a time.
 3. Each result shows the verdict, Claude's quote, the page and date, and **"N output tokens used, thinking included."** A reply that used the whole limit says "Claude used its whole output limit (thinking included) before it answered".
 
-## 5. Record
+## 5. Compare with WinGet
+
+This runs the same check on apps WinGet already knows and scores it against WinGet's version. It changes nothing about those apps.
+
+1. Under **How accurate is it?**, note the line that says how many apps WinGet knows and how many have a page PC Steward may read.
+2. **Compare with WinGet…** Read the preview as in step 4. A run takes up to 20 apps. The $1 test envelope is shared with step 4, so some may end as not sent; those aren't scored, and come first in the next run.
+3. Approve. The section then shows the score and one line per app, disagreements first.
+4. For each disagreement, look at the maker's site and write down which was right. WinGet can be behind too.
+
+## 6. Record
 
 For each app:
 
@@ -50,12 +59,13 @@ For each app:
 
 Then:
 
-- Totals: agree, disagree, unknown, can't tell; how many ran out of output.
+- Hand-checked totals: agree, disagree, unknown, can't tell; how many ran out of output.
+- The WinGet comparison's summary line, and who was right in each disagreement.
 - **Settings → AI** spending for the run, and the same day's usage in the Anthropic Console as a cross-check.
 - A screenshot of the "Check apps with AI" section (its first look on Windows) and of the preview.
 - The run number and `AI-TEST-BUILD` line from step 1.
 
-## 6. Tidy up
+## 7. Tidy up
 
 1. **Settings → AI → Disconnect**, which removes the key from Windows Credential Manager. Check it says the key was removed.
 2. Close the test build and delete its folder.
@@ -64,4 +74,4 @@ Then:
 ## What happens next
 
 - If high effort often uses the whole 2,048 tokens, the choice is yours: a lower effort, or wider byte bounds so a larger limit fits (ADR-038 rule 19).
-- The WinGet shadow sample (apps WinGet already knows, scored against WinGet's version) needs a shadow run that is still to build. With both scores recorded, ending first-live-test mode for Claude, so ordinary builds can send, is a separate decision for you.
+- With both scores recorded, ending first-live-test mode for Claude, so ordinary builds can send, is a separate decision for you.
