@@ -513,6 +513,21 @@ public sealed class AdvisoryAiSetupTests
     }
 
     [TestMethod]
+    [TestCategory("FR-AI-03")]
+    [Description("ADR-028 addendum A3 (2026-12-21): Claude Opus 5.6 needs 30-day retention, and no request field asks Anthropic not to store, so the words say what is kept.")]
+    public void AnthropicsDisclosureSaysWhatItKeepsAndNeverThatItWasAskedNotToStore()
+    {
+        foreach (string words in new[] { string.Join(" ", AdvisoryAiSetupText.ConnectDisclosure(AdvisoryAiProviders.Anthropic)), AdvisoryAiExplainText.Retention(AdvisoryAiProviders.Anthropic) })
+        {
+            StringAssert.Contains(words, "Claude Opus 5.6, and its answers, for 30 days");
+            StringAssert.Contains(words, "up to 2 years");
+            StringAssert.Contains(words, AdvisoryAiProviders.Anthropic.DataControlsPage.ToString());
+            Assert.IsFalse(words.Contains("not to store", StringComparison.Ordinal), words);
+        }
+        Assert.IsNull(AdvisoryAiProviders.OpenAI.StorageNote);
+    }
+
+    [TestMethod]
     [TestCategory("FR-AI-01")]
     public void SettingsListsTheAiSectionLast()
     {

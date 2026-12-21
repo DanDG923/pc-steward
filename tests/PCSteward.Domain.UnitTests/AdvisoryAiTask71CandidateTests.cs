@@ -44,8 +44,8 @@ public sealed class AdvisoryAiTask71CandidateTests
 #if PCSTEWARD_AI_FIRST_LIVE_TEST
         Assert.IsTrue(AdvisoryAiFirstLiveTestBuild.IsTestBuild);
 #if PCSTEWARD_AI_FIRST_LIVE_TEST_CLAUDE
-        // ADR-038 "First use": the Claude variant reviews Claude Opus 5.5 in place of the candidate.
-        Assert.AreSame(AiVersionLookupModels.ClaudeOpus55Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
+        // ADR-038 "First use": the Claude variant reviews Claude Opus 5.6 in place of the candidate.
+        Assert.AreSame(AiVersionLookupModels.ClaudeOpus56Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
 #else
         Assert.AreSame(Candidate, AdvisoryAiFirstLiveTestBuild.TestModel);
 #endif

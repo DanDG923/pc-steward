@@ -397,5 +397,5 @@ public sealed class AiVersionReviewFixesTests
 
     private static AiVersionFinding Finding(AiVersionVerdict verdict, string pageVersion, AiVersionSourceOrigin origin) =>
         new("k", verdict, AiVersionReason.None, "1.4.2", pageVersion, "Example Editor " + pageVersion, origin, new Uri("https://www.example.com/download"),
-            new Uri("https://www.example.com/download"), Now, 200, new string('a', 64), "claude-opus-5-5", Now) { ReadBy = AiVersionReadMethod.ModelQuote };
+            new Uri("https://www.example.com/download"), Now, 200, new string('a', 64), "claude-opus-5-6", Now) { ReadBy = AiVersionReadMethod.ModelQuote };
 }

@@ -79,7 +79,7 @@ public sealed record AiVersionLookupLimits(int MaximumInputTokens, int MaximumOu
     /// 16,384 input tokens (the framing allowance included) and 2,048 output tokens, thinking included. About 2,180 is the most
     /// output the ADR-028 byte bounds allow with the accepted wide margins (192 bytes per output token, 4 MiB per saved item and
     /// per response), so 2,048 is the room high effort gets; a reply that runs out is Unknown, and the host test measures how much
-    /// high effort uses. The worst case is $0.106496 at Claude Opus 5.5's prices, under the default $0.25 per-request AI limit.
+    /// high effort uses. The worst case is $0.106496 at Claude Opus 5.6's prices, under the default $0.25 per-request AI limit.
     /// </summary>
     public static AiVersionLookupLimits Defaults { get; } = new(16_384, 2_048);
 

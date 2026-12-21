@@ -56,6 +56,12 @@ public sealed record AdvisoryAiProvider(
     Uri PricingPage)
 {
     public const string Method = "POST";
+
+    /// <summary>
+    /// ADR-028 "Provider storage disclosure": what this provider keeps, when its reviewed terms say so; shown at connect and before a
+    /// request in place of the general words. Null when the request asks the provider not to store it.
+    /// </summary>
+    public string? StorageNote { get; init; }
 }
 
 /// <summary>
@@ -91,7 +97,13 @@ public static class AdvisoryAiProviders
         [new("anthropic-version", AnthropicMessagesWireFormat.ApiVersion)],
         AnthropicMessagesWireFormat.Instance,
         new Uri("https://platform.claude.com/docs/en/manage-claude/api-and-data-retention", UriKind.Absolute),
-        new Uri("https://platform.claude.com/docs/en/about-claude/pricing", UriKind.Absolute));
+        new Uri("https://platform.claude.com/docs/en/about-claude/pricing", UriKind.Absolute))
+    {
+        // ADR-028 addendum A3, checked 2026-12-21: Claude Opus 5.6 is a Covered Model, which requires 30-day retention. The request
+        // has no field that asks Anthropic not to store it, so the words say what is kept.
+        StorageNote = "Anthropic keeps what is sent to Claude Opus 5.6, and its answers, for 30 days, and may keep anything it flags for up to 2 years. " +
+            "It says it doesn't train on what it keeps without your permission.",
+    };
 
     public static IReadOnlyList<AdvisoryAiProvider> All { get; } = [OpenAI, Anthropic];
 

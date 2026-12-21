@@ -7,7 +7,7 @@ namespace PCSteward.Domain.UnitTests;
 [TestClass]
 public sealed class AnthropicMessagesTests
 {
-    private const string Model = "claude-opus-5-5";
+    private const string Model = "claude-opus-5-6";
 
     [TestMethod]
     public void TheProviderHasOneFixedRouteKeyHeaderAndVersion()
@@ -27,7 +27,7 @@ public sealed class AnthropicMessagesTests
     public void ACompletedAnswerJoinsItsTextAndSkipsThinking()
     {
         AdvisoryAiResponse response = Read("""
-            {"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-5",
+            {"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-6",
              "content":[{"type":"thinking","thinking":"","signature":"abc"},{"type":"text","text":"{\"result\":"},{"type":"text","text":"\"unknown\"}"}],
              "stop_reason":"end_turn","usage":{"input_tokens":2100,"output_tokens":180,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}
             """);
@@ -45,17 +45,17 @@ public sealed class AnthropicMessagesTests
     [DataRow("tool_use", AdvisoryAiAnswerStatus.Malformed)]
     [DataRow("something_new", AdvisoryAiAnswerStatus.Malformed)]
     public void StopReasonsMapToClosedStatuses(string stop, AdvisoryAiAnswerStatus status) =>
-        Assert.AreEqual(status, Read("{\"id\":\"msg_01\",\"type\":\"message\",\"model\":\"claude-opus-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"" + stop +
+        Assert.AreEqual(status, Read("{\"id\":\"msg_01\",\"type\":\"message\",\"model\":\"claude-opus-5-6\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"" + stop +
             "\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}").Status);
 
     [TestMethod]
     [DataRow("""{"id":"msg_01","type":"message","model":"claude-sonnet-5-5","content":[],"stop_reason":"end_turn"}""", AdvisoryAiMalformedReason.ModelMismatch)]
-    [DataRow("""{"id":"msg_01","type":"error","model":"claude-opus-5-5","content":[]}""", AdvisoryAiMalformedReason.NotAResponseObject)]
-    [DataRow("""{"type":"message","model":"claude-opus-5-5","content":[]}""", AdvisoryAiMalformedReason.MissingOrInvalidId)]
-    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t","name":"x","input":{}}],"stop_reason":"tool_use"}""", AdvisoryAiMalformedReason.ToolsPresent)]
-    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-5","content":[{"type":"server_tool_use","id":"t","name":"web_fetch","input":{}}],"stop_reason":"end_turn"}""", AdvisoryAiMalformedReason.ToolsPresent)]
-    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-5","content":[{"type":"web_fetch_tool_result"}],"stop_reason":"end_turn"}""", AdvisoryAiMalformedReason.UnexpectedOutputItem)]
-    [DataRow("""{"id":"msg_01","id":"msg_02","type":"message","model":"claude-opus-5-5","content":[]}""", AdvisoryAiMalformedReason.DuplicateProperty)]
+    [DataRow("""{"id":"msg_01","type":"error","model":"claude-opus-5-6","content":[]}""", AdvisoryAiMalformedReason.NotAResponseObject)]
+    [DataRow("""{"type":"message","model":"claude-opus-5-6","content":[]}""", AdvisoryAiMalformedReason.MissingOrInvalidId)]
+    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t","name":"x","input":{}}],"stop_reason":"tool_use"}""", AdvisoryAiMalformedReason.ToolsPresent)]
+    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-6","content":[{"type":"server_tool_use","id":"t","name":"web_fetch","input":{}}],"stop_reason":"end_turn"}""", AdvisoryAiMalformedReason.ToolsPresent)]
+    [DataRow("""{"id":"msg_01","type":"message","model":"claude-opus-5-6","content":[{"type":"web_fetch_tool_result"}],"stop_reason":"end_turn"}""", AdvisoryAiMalformedReason.UnexpectedOutputItem)]
+    [DataRow("""{"id":"msg_01","id":"msg_02","type":"message","model":"claude-opus-5-6","content":[]}""", AdvisoryAiMalformedReason.DuplicateProperty)]
     [DataRow("not json", AdvisoryAiMalformedReason.NotJson)]
     public void AnythingButAPlainTextMessageForTheModelIsMalformed(string body, AdvisoryAiMalformedReason reason)
     {
@@ -68,7 +68,7 @@ public sealed class AnthropicMessagesTests
     [TestMethod]
     public void UsageIsTrustedOnlyWithinTheApprovedBoundsAndWithNoCache()
     {
-        static string Body(string usage) => "{\"id\":\"msg_01\",\"type\":\"message\",\"model\":\"claude-opus-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"end_turn\",\"usage\":" + usage + "}";
+        static string Body(string usage) => "{\"id\":\"msg_01\",\"type\":\"message\",\"model\":\"claude-opus-5-6\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"end_turn\",\"usage\":" + usage + "}";
         Assert.IsFalse(Read(Body("""{"input_tokens":20000,"output_tokens":10}""")).UsageReliable);
         Assert.IsTrue(Read(Body("""{"input_tokens":20000,"output_tokens":10}""")).UsageAboveApprovedBounds);
         Assert.IsFalse(Read(Body("""{"input_tokens":100,"output_tokens":5000}""")).UsageReliable);

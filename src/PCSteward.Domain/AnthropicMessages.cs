@@ -7,7 +7,7 @@ namespace PCSteward.Domain;
 /// ADR-028 addendum A3 (proposed with ADR-038; owner choice 2026-12-08: "Claude (Anthropic API)"): the Anthropic Messages API body.
 /// Fields: model, the output limit, the fixed instructions as <c>system</c>, the approved input as the one user message and, when
 /// the profile sets one, its effort under <c>output_config</c>. No tools, tool choice, metadata, user identifier, prompt-cache
-/// marker, thread, container, stream or beta field is ever written. Thinking is left to the model's default, because Claude Opus 5.5
+/// marker, thread, container, stream or beta field is ever written. Thinking is left to the model's default, because Claude Opus 5.6
 /// refuses a request that turns it off; the effort bounds it.
 /// </summary>
 public sealed class AnthropicMessagesWireFormat : IAdvisoryAiWireFormat

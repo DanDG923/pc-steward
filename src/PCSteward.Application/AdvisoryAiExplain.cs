@@ -338,7 +338,8 @@ public static class AdvisoryAiExplainText
     public static string Retention(AdvisoryAiProvider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        return $"PC Steward asks {provider.Name} not to store this request or its answer, but {provider.Name} may keep data for abuse monitoring. Read {provider.Name}'s data controls at {provider.DataControlsPage}.";
+        return (provider.StorageNote ?? $"PC Steward asks {provider.Name} not to store this request or its answer, but {provider.Name} may keep data for abuse monitoring.") +
+            $" Read {provider.Name}'s data controls at {provider.DataControlsPage}.";
     }
 
     /// <summary>FR-AI-05, FR-BUD-02/03: what happened, what it cost as far as PC Steward knows, and whether the answer was saved.</summary>

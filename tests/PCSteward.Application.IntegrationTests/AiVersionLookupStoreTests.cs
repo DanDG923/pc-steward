@@ -120,7 +120,7 @@ public sealed class AiVersionLookupStoreTests
         await using TestDatabase database = await TestDatabase.CreateAsync();
         await database.Store.SaveFindingsAsync([Finding("good", AiVersionVerdict.NewerVersionFound, "1.5.0")], CancellationToken.None);
         const string Columns = "stable_product_key,verdict,reason,installed_version,page_version,quote,source_origin,requested_url,final_url,fetched_at,http_status,page_sha256,model_id,checked_at,read_by";
-        const string Evidence = "2, 'https://www.example.com/download', 'https://www.example.com/download', '2026-12-09T20:00:00.0000000+00:00', 200, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'claude-opus-5-5', '2026-12-09T20:00:00.0000000+00:00', 1";
+        const string Evidence = "2, 'https://www.example.com/download', 'https://www.example.com/download', '2026-12-09T20:00:00.0000000+00:00', 200, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'claude-opus-5-6', '2026-12-09T20:00:00.0000000+00:00', 1";
         await database.ExecuteAsync(
             $"INSERT INTO ai_version_findings({Columns}) VALUES ('older-as-newer', 1, 0, '2.0', '1.5.0', 'Example Editor 1.5.0', {Evidence}); " +
             $"INSERT INTO ai_version_findings({Columns}) VALUES ('no-quote', 2, 0, '1.5.0', '1.5.0', NULL, {Evidence}); " +
@@ -163,7 +163,7 @@ public sealed class AiVersionLookupStoreTests
 
     private static AiVersionFinding Finding(string key, AiVersionVerdict verdict, string pageVersion) =>
         new(key, verdict, AiVersionReason.None, "1.4.2", pageVersion, "Example Editor " + pageVersion, AiVersionSourceOrigin.AppUpdateInfoUrl, new Uri("https://www.example.com/download"),
-            new Uri("https://www.example.com/download"), Now, 200, new string('a', 64), "claude-opus-5-5", Now) { ReadBy = AiVersionReadMethod.ModelQuote };
+            new Uri("https://www.example.com/download"), Now, 200, new string('a', 64), "claude-opus-5-6", Now) { ReadBy = AiVersionReadMethod.ModelQuote };
 
     private sealed class TestDatabase : IAsyncDisposable
     {

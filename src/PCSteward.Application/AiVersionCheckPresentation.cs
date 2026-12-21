@@ -10,7 +10,11 @@ public sealed record AiVersionPreviewRow(string StableProductKey, string AppName
 public sealed record AiVersionNotSentRow(string AppName, string Why);
 
 /// <summary>FR-AIV-08 (ADR-038 rule 17): the whole preview the owner approves, in words.</summary>
-public sealed record AiVersionPreviewView(string Heading, string Cost, string Coverage, IReadOnlyList<AiVersionPreviewRow> ToSend, IReadOnlyList<AiVersionNotSentRow> NotSent, bool CanSend);
+public sealed record AiVersionPreviewView(string Heading, string Cost, string Coverage, IReadOnlyList<AiVersionPreviewRow> ToSend, IReadOnlyList<AiVersionNotSentRow> NotSent, bool CanSend)
+{
+    /// <summary>ADR-028 "Provider storage disclosure": how long the provider keeps what is sent; null when nothing will be sent.</summary>
+    public string? Storage { get; init; }
+}
 
 /// <summary>One app's result after a run, with the evidence it rests on.</summary>
 public sealed record AiVersionResultRow(string AppName, string Result, string? Evidence, AiVersionCeEffect Effect);
@@ -98,7 +102,10 @@ public static class AiVersionCheckPresentation
         string cost = $"Worst case for this run: {preview.Plan.WorstCase.ToDollarString()} of your {preview.Plan.Cap.ToDollarString()} cap. Each request is reserved from your AI spending limits before it is sent.";
         string coverageText = $"Of {Count(coverage.Apps, "app", "apps")} no update source knows, {coverage.WithPage} {(coverage.WithPage == 1 ? "has" : "have")} a page PC Steward may read " +
             $"({coverage.DeclaredUsable} named by the app itself, {coverage.OwnerSaved} you saved).";
-        return new(heading, cost, coverageText, toSend, notSent, toSend.Count != 0);
+        return new(heading, cost, coverageText, toSend, notSent, toSend.Count != 0)
+        {
+            Storage = toSend.Count != 0 && AdvisoryAiProviders.Find(preview.Model.Provider) is { } provider ? AdvisoryAiExplainText.Retention(provider) : null,
+        };
     }
 
     /// <summary>The results of a run, one row per app, newest finding each.</summary>
