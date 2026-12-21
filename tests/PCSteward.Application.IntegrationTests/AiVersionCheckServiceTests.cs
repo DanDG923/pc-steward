@@ -14,6 +14,8 @@ public sealed class AiVersionCheckServiceTests
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 20, 0, 0, TimeSpan.Zero);
     private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus56Candidate;
     private static readonly string[] ExpectedCandidates = ["editor", "nopub"];
+    private static readonly string[] ComparisonApps = ["editor", "broken"];
+    private static readonly string[] ComparisonOrder = ["Beta", "Gamma", "Alpha", "Delta"];
 
     [TestMethod]
     [TestCategory("FR-AIV-01")]
@@ -162,6 +164,126 @@ public sealed class AiVersionCheckServiceTests
         Assert.HasCount(3, after.Findings, "Every app's finding is saved.");
         Assert.IsTrue(after.Findings.All(finding => !finding.IsActionable));
     }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void TheComparisonsAppsAreThoseWinGetKnowsAndNeverTheChecksOwn()
+    {
+        InventoryRow[] rows = [Row("editor", "Example Editor", "Example Ltd", "1.3.0"), Row("editor", "Example Editor (second row)", "Example Ltd", "1.3.0"), Row("bare", "Bare App", "", "1.0")];
+        UpdateIntelligenceItem[] items = [WingetItem("editor", "1.4.2"), new("bare", UpdateIntelligenceStatus.Unmanaged, null, "No update source"), WingetItem("not-installed", "2.0")];
+
+        AiVersionShadowCandidate app = AiVersionCheckService.ShadowCandidates(rows, items).Single();
+
+        Assert.AreEqual("Example Editor", app.App.DisplayName);
+        Assert.AreEqual("1.4.2", app.WingetVersion);
+        Assert.AreEqual("bare", AiVersionCheckService.Candidates(rows, items).Single().StableProductKey);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public async Task AComparisonSavesScoresOnlyAndNeverSendsWinGetsVersion()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        await fixture.Store.SetConnectedAsync(true, Now, CancellationToken.None);
+        _ = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None);
+        FakePages pages = new(source => source.Url.Host == "editor.example.com" ? "<h1>Example Editor 1.4.2 is the latest release</h1>" : null);
+        FakeModel model = new();
+        AiVersionCheckService service = fixture.Service(pages, model, present: true,
+            declared: [new("editor", "https://editor.example.com/download", null), new("broken", "https://broken.example.com/", null)]);
+        AiVersionShadowCandidate[] winget =
+        [
+            new(new("editor", "Example Editor", "Example Ltd", "1.3.0"), "1.9.77"),
+            new(new("broken", "Broken App", null, "1.0"), "1.1"),
+            new(new("nopage", "No Page App", null, "1.0"), "1.1"),
+        ];
+        AiVersionCheckState state = await service.LoadAsync([], winget, CancellationToken.None);
+        Assert.AreEqual(3, state.Comparison.WingetApps);
+        CollectionAssert.AreEquivalent(ComparisonApps, state.Comparison.Apps.Select(app => app.StableProductKey).ToArray(), "An app with no page can't be compared.");
+        Assert.AreEqual(AiVersionCheckBlock.NoApps, (await service.ReadinessAsync(state, null, CancellationToken.None)).Block, "The check itself still has no apps.");
+
+        AiVersionCheckReadiness ready = await service.ComparisonReadinessAsync(state, null, CancellationToken.None);
+        (AiVersionComparisonRun? run, AiVersionPreviewView? view) = await service.PrepareComparisonAsync(state, ready, CancellationToken.None);
+        Assert.IsNotNull(run);
+        Assert.IsNotNull(view);
+        Assert.AreEqual(0, model.Calls, "Preparing asks no model.");
+        Assert.AreEqual("Example Editor", view.ToSend.Single().AppName);
+        Assert.IsNotNull(view.Storage);
+        StringAssert.StartsWith(view.Coverage, "WinGet gives the latest version of 3 apps here; 2 have a page PC Steward may read.");
+        Assert.IsFalse(run.Preview.Plan.Included.Single().Request.BodyText.Contains("1.9.77", StringComparison.Ordinal), "The model never sees the answer it is scored against.");
+
+        IReadOnlyList<AiVersionShadowResult> results = await service.RunComparisonAsync(run, CancellationToken.None);
+        Assert.AreEqual(1, model.Calls);
+        Assert.AreEqual(AiVersionShadowOutcome.Disagrees, results.Single(result => result.StableProductKey == "editor").Outcome);
+        Assert.AreEqual(AiVersionShadowOutcome.Unknown, results.Single(result => result.StableProductKey == "broken").Outcome);
+        Assert.IsEmpty(await fixture.Store.GetLatestFindingsAsync(CancellationToken.None), "A comparison never saves a finding.");
+        Assert.HasCount(2, (await service.LoadAsync([], winget, CancellationToken.None)).Comparison.Results);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public async Task AComparisonStartsWithAppsNotComparedYetAndFetchesOneRunsWorth()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        await fixture.Store.SetConnectedAsync(true, Now, CancellationToken.None);
+        _ = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None);
+        string[] keys = [.. Enumerable.Range(0, 25).Select(index => $"app{index:00}")];
+        FakePages pages = new(_ => null);
+        AiVersionCheckService service = fixture.Service(pages, new FakeModel(), present: true, declared: [.. keys.Select(key => new AiVersionDeclaredUrls(key, $"https://{key}.example.com/", null))]);
+        AiVersionShadowCandidate[] winget = [.. keys.Select(key => new AiVersionShadowCandidate(new(key, "Example " + key, null, "1.0"), "2.0"))];
+        await fixture.Store.SaveShadowResultsAsync([new("app00", "2.0", AiVersionShadowOutcome.Unknown, AiVersionVerdict.Unknown, AiVersionReason.FetchFailed, null, null, null, Now),
+            new("app01", "2.0", AiVersionShadowOutcome.Unknown, AiVersionVerdict.Unknown, AiVersionReason.FetchFailed, null, null, null, Now.AddDays(-1))], CancellationToken.None);
+
+        AiVersionCheckState state = await service.LoadAsync([], winget, CancellationToken.None);
+        (AiVersionComparisonRun? run, _) = await service.PrepareComparisonAsync(state, await service.ComparisonReadinessAsync(state, null, CancellationToken.None), CancellationToken.None);
+
+        Assert.AreEqual("app02", state.Comparison.Apps[0].StableProductKey);
+        Assert.AreEqual("app01", state.Comparison.Apps[^2].StableProductKey, "Then the oldest result.");
+        Assert.AreEqual("app00", state.Comparison.Apps[^1].StableProductKey);
+        Assert.AreEqual(AiVersionRunSettings.Defaults.MaximumApps, pages.Fetches);
+        Assert.HasCount(AiVersionRunSettings.Defaults.MaximumApps, run!.WingetVersions);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public async Task WithoutTheRunsPiecesOrAnyPageThereIsNothingToCompare()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        AiVersionCheckService service = fixture.Service(new FakePages(_ => throw new AssertFailedException("Nothing is fetched.")), new FakeModel(), present: true, declared: []);
+        AiVersionCheckState state = await service.LoadAsync([], [new(new("nopage", "No Page App", null, "1.0"), "1.1")], CancellationToken.None);
+        Assert.AreEqual(AiVersionCheckBlock.NoWingetApps, (await service.ComparisonReadinessAsync(state, null, CancellationToken.None)).Block);
+
+        AiVersionCheckService off = new(fixture.Store, _ => Task.FromResult<IReadOnlyCollection<AiVersionDeclaredUrls>?>([]), null, () => Now);
+        AiVersionCheckReadiness blocked = await off.ComparisonReadinessAsync(state, null, CancellationToken.None);
+        Assert.AreEqual(AiVersionCheckBlock.NotInThisBuild, blocked.Block);
+        Assert.AreEqual((null, null), await off.PrepareComparisonAsync(state, blocked, CancellationToken.None));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public void TheComparisonsWordsCountTheScoreAndPutDisagreementsFirst()
+    {
+        AiVersionShadowResult agrees = new("a", "2.0", AiVersionShadowOutcome.Agrees, AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "2.0.0", Claude.ModelId, 640, Now);
+        AiVersionComparisonState state = new(5, [], new Dictionary<string, string>(), new Dictionary<string, string> { ["a"] = "Alpha", ["b"] = "Beta", ["c"] = "Gamma", ["d"] = "Delta" },
+        [
+            agrees,
+            agrees with { StableProductKey = "b", WingetVersion = "3.0", Outcome = AiVersionShadowOutcome.Disagrees },
+            agrees with { StableProductKey = "c", Outcome = AiVersionShadowOutcome.Unknown, Verdict = AiVersionVerdict.Unknown, Reason = AiVersionReason.ModelSaidUnknown, PageVersion = null },
+            agrees with { StableProductKey = "d", ModelId = null, OutputTokens = null },
+        ]);
+
+        AiVersionComparisonView view = AiVersionCheckPresentation.Comparison(state);
+
+        Assert.AreEqual("4 apps compared: 2 agreed with WinGet, 1 disagreed, 1 unknown. When the check named a version, it agreed 67% of the time. 1 version was read from a release feed without AI.", view.Summary);
+        CollectionAssert.AreEqual(ComparisonOrder, view.Rows.Select(row => row.AppName).ToArray());
+        Assert.AreEqual("The page showed 2.0.0; WinGet had 3.0. Check the maker's site to see which was right: WinGet can be behind too.", view.Rows[0].Result);
+        Assert.AreEqual("Claude couldn't tell from the page. WinGet had 2.0.", view.Rows[1].Result);
+        Assert.AreEqual("9 Dec 2026. 640 output tokens used, thinking included.", view.Rows[0].Detail);
+        Assert.AreEqual("9 Dec 2026. Read from its release feed, without AI.", view.Rows[3].Detail);
+        Assert.IsNull(AiVersionCheckPresentation.Comparison(AiVersionComparisonState.Empty).Summary);
+    }
+
+    private static UpdateIntelligenceItem WingetItem(string key, string version) => new(key, UpdateIntelligenceStatus.VerifiedUpdate,
+        new("winget", "Example." + key, version, MappingConfidence.High, MappingOrigin.Automatic, "Test", false, [], VersionComparison.Compare(new("1.0", version))), "Update");
 
     [TestMethod]
     [TestCategory("FR-AIV-08")]

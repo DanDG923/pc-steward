@@ -53,7 +53,7 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 
 ### Tiers and eligibility
 
-1. Tier order is WinGet, then Chocolatey, then the AI page check. Only an app both trusted sources left as "No update source" is eligible. An app with any WinGet or Chocolatey candidate, even one under review, is never sent.
+1. Tier order is WinGet, then Chocolatey, then the AI page check. Only an app both trusted sources left as "No update source" is eligible. An app with any WinGet or Chocolatey candidate, even one under review, is never sent, except in the owner-started WinGet comparison (rule 20), which measures the check and gives no app a result.
 2. The tier is off by default and runs only when the owner starts it. The scheduled host and the elevated helper have no page-fetch or AI capability (ADR-028 composition rule).
 
 ### Where the page comes from (amends the `AGENTS.md` search rule for this tier only)
@@ -92,7 +92,7 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 ### Accuracy
 
 20. Accuracy is measured on two samples, scored the same way (agree, disagree, unknown) and always recorded together (outside review item 4):
-    - **WinGet shadow:** the same tier on apps WinGet already knows, against WinGet's version. These apps tend to have tidy pages, so this score alone overstates accuracy.
+    - **WinGet shadow:** the same tier on apps WinGet already knows, against WinGet's version. These apps tend to have tidy pages, so this score alone overstates accuracy. "Compare with WinGet…" on the page runs it (built 2026-12-21): only apps whose trusted latest version came from WinGet and that have a page PC Steward may read, up to 20 a run, those not compared yet first. It uses the same preview, approval, prices, ledger and cap as a check. WinGet's version is never in a request. Only the scores are saved, in a table of their own: no finding, no Cyber Essentials note, no change to how the app is updated. An app that was never asked about (over the cap, or refused by a limit) is left out of the score.
     - **Hand-checked:** real "No update source" apps from the owner's PC, each latest version checked by hand on the vendor's site. An app whose version the person couldn't tell is counted apart, not scored.
     The pilot records both before any finding is shown on the Cyber Essentials page.
 
@@ -125,7 +125,7 @@ Adopt option C as a third, opt-in lookup tier, with these rules.
 
 - Domain tests for every rule above, including a two-product page set for rule 14a, a rigged-page set run with the rule 11 filter off, (hidden instructions, visible instructions, fake versions in hidden elements, role tags, Unicode tricks) and a rule-breaking model (invented versions, quotes not on the page, extra keys, URLs, commands, oversized answers).
 - Architecture tests: the scheduled host and helper reference no page fetcher; no finding type converts to an update job.
-- Host test on the owner's PC as the first use, in the Claude test build (rule 22), with both accuracy scores recorded and the output tokens each Claude request used (thinking included). If high effort often runs out of its 2,048 tokens, the choice is a lower effort or wider byte bounds, which is the owner's. The WinGet shadow sample needs a shadow run on apps WinGet knows, which is still to build; the hand-checked sample can be taken first.
+- Host test on the owner's PC as the first use, in the Claude test build (rule 22), with both accuracy scores recorded and the output tokens each Claude request used (thinking included). If high effort often runs out of its 2,048 tokens, the choice is a lower effort or wider byte bounds, which is the owner's. Both samples can be taken in that build.
 
 ## Reconsider when
 

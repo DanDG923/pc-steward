@@ -23,6 +23,12 @@ public interface IAiVersionLookupStore
     Task<IReadOnlyList<AiVersionFinding>> GetLatestFindingsAsync(CancellationToken cancellationToken);
 
     Task ClearFindingsAsync(CancellationToken cancellationToken);
+
+    /// <summary>FR-AIV-09: saves the WinGet comparison run's scored results, kept apart from findings.</summary>
+    Task SaveShadowResultsAsync(IReadOnlyList<AiVersionShadowResult> results, CancellationToken cancellationToken);
+
+    /// <summary>FR-AIV-09: each app's newest WinGet comparison result.</summary>
+    Task<IReadOnlyList<AiVersionShadowResult>> GetLatestShadowResultsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>The checks a stored finding must pass when it is read back, kept pure so they are tested without a database.</summary>

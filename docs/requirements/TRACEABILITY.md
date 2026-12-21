@@ -91,6 +91,15 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: the WinGet comparison (2026-12-21)
+
+`FR-AIV-09`, ADR-038 rule 20; [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).
+
+- `AiVersionLookupTests.OnlyAppsWhoseLatestVersionCameFromWinGetAreInTheComparisonSample` and `AComparisonScoresWhatWasAskedAndLeavesOutWhatWasNot`: which apps are compared, and that an app never asked about isn't scored.
+- `AiVersionCheckServiceTests` (`FR-AIV-09`): the comparison's apps are never the check's own, WinGet's version is never in a request, only scores are saved, apps not compared yet come first, one run's worth of pages is fetched, and its words.
+- `AiVersionLookupStoreTests` (`FR-AIV-09`): scores are kept apart from findings, newest per app, and an edited row can't turn a disagreement or an Unknown into an agreement.
+- `AiVersionLookupBoundaryTests`: a comparison runs only inside the exclusive data lease and saves no finding.
+
 # AI check for outdated apps: Claude Opus 5.6 (2026-12-21)
 
 `FR-AIV-07`, `FR-AIV-08`, `FR-AI-03`, ADR-038 revision 4 and ADR-028 addendum A3 (retention); [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).

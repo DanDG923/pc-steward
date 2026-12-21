@@ -161,6 +161,47 @@ public sealed class AiVersionLookupStoreTests
         Assert.IsFalse(latest.Any(finding => finding.StableProductKey == "app0"), "The oldest rows went first.");
     }
 
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public async Task ComparisonResultsAreKeptApartFromFindingsAndTheNewestPerAppIsRead()
+    {
+        await using TestDatabase database = await TestDatabase.CreateAsync();
+        AiVersionShadowResult agrees = Shadow("editor", "1.5.0", AiVersionShadowOutcome.Agrees, "1.5.0");
+        await database.Store.SaveShadowResultsAsync([agrees with { WingetVersion = "1.6", Outcome = AiVersionShadowOutcome.Disagrees }], CancellationToken.None);
+        await database.Store.SaveShadowResultsAsync([agrees], CancellationToken.None);
+
+        Assert.AreEqual(agrees, (await database.Store.GetLatestShadowResultsAsync(CancellationToken.None)).Single());
+        Assert.IsEmpty(await database.Store.GetLatestFindingsAsync(CancellationToken.None), "A comparison is never a finding.");
+
+        await database.Store.ClearFindingsAsync(CancellationToken.None);
+        Assert.IsEmpty(await database.Store.GetLatestShadowResultsAsync(CancellationToken.None));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-09")]
+    public async Task AnEditedOrInconsistentComparisonResultNeverCounts()
+    {
+        await using TestDatabase database = await TestDatabase.CreateAsync();
+        AiVersionShadowResult good = Shadow("good", "1.5.0", AiVersionShadowOutcome.Agrees, "1.5.0");
+        await database.Store.SaveShadowResultsAsync([good], CancellationToken.None);
+        const string Insert = "INSERT INTO ai_version_shadow_results(stable_product_key,winget_version,outcome,verdict,reason,page_version,model_id,output_tokens,checked_at) VALUES ";
+        await database.ExecuteAsync(
+            Insert + "('false-agree', '1.6', 0, 1, 0, '1.5.0', 'm', 5, '2026-12-09T20:00:00Z'); " +
+            Insert + "('unknown-as-agree', '1.5.0', 0, 0, 18, '1.5.0', 'm', 5, '2026-12-09T20:00:00Z'); " +
+            Insert + "('not-asked', '1.5.0', 2, 0, 10, NULL, 'm', NULL, '2026-12-09T20:00:00Z'); " +
+            Insert + "('over-cap', '1.5.0', 2, 0, 9, NULL, NULL, NULL, '2026-12-09T20:00:00Z'); " +
+            Insert + "('negative-tokens', '1.5.0', 0, 1, 0, '1.5.0', 'm', -5, '2026-12-09T20:00:00Z'); " +
+            Insert + "('wrapped', '1.5.0', 4294967296, 1, 0, '1.5.0', 'm', 5, '2026-12-09T20:00:00Z'); " +
+            Insert + "('no-time', '1.5.0', 0, 1, 0, '1.5.0', 'm', 5, 'yesterday');");
+
+        Assert.AreEqual("good", (await database.Store.GetLatestShadowResultsAsync(CancellationToken.None)).Single().StableProductKey);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => database.Store.SaveShadowResultsAsync([good with { WingetVersion = "9.9" }], CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => database.Store.SaveShadowResultsAsync([good with { StableProductKey = " good" }], CancellationToken.None));
+    }
+
+    private static AiVersionShadowResult Shadow(string key, string winget, AiVersionShadowOutcome outcome, string pageVersion) =>
+        new(key, winget, outcome, AiVersionVerdict.NewerVersionFound, AiVersionReason.None, pageVersion, "claude-opus-5-6", 512, Now);
+
     private static AiVersionFinding Finding(string key, AiVersionVerdict verdict, string pageVersion) =>
         new(key, verdict, AiVersionReason.None, "1.4.2", pageVersion, "Example Editor " + pageVersion, AiVersionSourceOrigin.AppUpdateInfoUrl, new Uri("https://www.example.com/download"),
             new Uri("https://www.example.com/download"), Now, 200, new string('a', 64), "claude-opus-5-6", Now) { ReadBy = AiVersionReadMethod.ModelQuote };
