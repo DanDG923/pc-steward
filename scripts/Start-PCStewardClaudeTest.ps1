@@ -7,8 +7,6 @@ param(
     [switch]$CheckOnly,
     # Skip the build and the app: write the results of the last 24 hours again (after closing this window too early).
     [switch]$RecordOnly,
-    # With -RecordOnly: ask nothing and open nothing. Apps you didn't check by hand are left as "not checked".
-    [switch]$NoQuestions,
     # The app data to read. Default: PC Steward's own database for this Windows account.
     [string]$DatabasePath
 )
@@ -18,8 +16,8 @@ param(
 #   1. builds the Claude AI test build of v3/ce-plus on GitHub (or reuses a green build of the same commit) and waits;
 #   2. downloads it, checks it against the SHA-256 GitHub recorded and every file against the build's own manifest;
 #   3. checks this PC is ready, copies PC Steward's database, and starts the test build;
-#   4. once the owner closes it, reads the results, asks for the owner's own version of each app, scores both samples and writes
-#      the record;
+#   4. once the owner closes it, reads the results and writes the record: new versions, up to date, and couldn't tell (with why),
+#      and the score against WinGet. It opens no web page and asks for no version (owner request 2026-12-22);
 #   5. checks the API key is gone and deletes the test build.
 # What stays with the owner, in the app: pasting the API key, confirming the prices, and approving each paid run after reading
 # its preview. This script never asks for, reads or stores the key, never confirms a price and never approves a run.
@@ -33,7 +31,6 @@ foreach ($module in @('Management', 'Utility')) {
 }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$RecordOnly -and $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this script from a normal (not elevated) PowerShell window.' }
-if ($NoQuestions -and !$RecordOnly) { throw '-NoQuestions goes with -RecordOnly.' }
 
 $repository = 'DanDG923/pc-steward'
 $testBranch = 'v3/ce-plus'
@@ -50,11 +47,18 @@ $keysPage = 'https://platform.claude.com/settings/keys'
 $envelope = 1000000
 $worstCasePerApp = 110000
 # AiVersionReason, AiVersionVerdict and AiVersionShadowOutcome, by their stored numbers (a test keeps these the same as the app's).
-$reasonNames = @('None', 'NoSource', 'SourceRefused', 'FetchFailed', 'ContentNotText', 'PageTooLarge', 'PageHasTextAimedAtAi', 'NoVersionOnPage', 'RequestNotBuilt', 'OverRunCap', 'ModelNotAsked', 'ModelCallFailed', 'ModelSaidUnknown', 'AnswerMalformed', 'QuoteNotOnPage', 'VersionNotInQuote', 'PrereleaseOnly', 'VersionNotComparable', 'PageVersionOlderThanInstalled', 'InstalledVersionMissing', 'NotEligible', 'VersionNotNextToAppName', 'AppNameNotCheckable', 'FeedHasNoStableVersion', 'OutputLimitReached')
+$reasonNames = @('None', 'NoSource', 'SourceRefused', 'FetchFailed', 'ContentNotText', 'PageTooLarge', 'PageHasTextAimedAtAi', 'NoVersionOnPage', 'RequestNotBuilt', 'OverRunCap', 'ModelNotAsked', 'ModelCallFailed', 'ModelSaidUnknown', 'AnswerMalformed', 'QuoteNotOnPage', 'VersionNotInQuote', 'PrereleaseOnly', 'VersionNotComparable', 'PageVersionOlderThanInstalled', 'InstalledVersionMissing', 'NotEligible', 'VersionNotNextToAppName', 'AppNameNotCheckable', 'FeedHasNoStableVersion', 'OutputLimitReached', 'SpendingPaused', 'AboveSpendingLimit', 'TestAllowanceUsed', 'ApprovalOutdated', 'KeyNotRead')
 $verdictNames = @('Unknown', 'NewerVersionFound', 'MatchesVendorPage')
 $outcomeNames = @('Agrees', 'Disagrees', 'Unknown')
-# Never asked about or never read, so there is nothing to score.
-$notMeasured = @('NoSource', 'OverRunCap', 'ModelNotAsked', 'NotEligible')
+# Plain words for the reasons seen most; any other reason is written by its name.
+$reasonWords = @{
+    NoSource = 'the app names no web page'; SourceRefused = "the app's page isn't one PC Steward may read"; FetchFailed = "the app's page couldn't be read"
+    NoVersionOnPage = "the app's page shows no version"; OverRunCap = "over the run's cap"; ModelNotAsked = 'not sent to Claude: the check stopped first'
+    ModelCallFailed = "Claude couldn't be reached"; ModelSaidUnknown = "Claude couldn't tell"; OutputLimitReached = 'Claude ran out of output'
+    SpendingPaused = 'not sent to Claude: paid requests are paused'; AboveSpendingLimit = 'not sent to Claude: over a spending limit'
+    TestAllowanceUsed = 'not sent to Claude: the $1 test allowance'; ApprovalOutdated = 'not sent to Claude: settings or prices changed after approval'
+    KeyNotRead = "not sent to Claude: the saved key couldn't be read"
+}
 
 $invariant = [Globalization.CultureInfo]::InvariantCulture
 $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
@@ -86,11 +90,6 @@ function Format-PCStewardText($Value, [int]$Maximum = 200) {
     $text = ([regex]::Replace([string]$Value, '[\p{C}\s]+', ' ')).Trim().Replace('|', '/').Replace('`', "'")
     if ($text.Length -gt $Maximum) { $text = $text.Substring(0, $Maximum) + '...' }
     return $text
-}
-function Open-PCStewardPage([string]$Address) {
-    $uri = $null
-    if (![Uri]::TryCreate($Address, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -cne 'https') { return }
-    try { Start-Process -FilePath $uri.AbsoluteUri } catch { Write-Host "Open this page yourself: $($uri.AbsoluteUri)" }
 }
 function Read-PCStewardYes([string]$Question) { return (Read-Host "$Question (y/n)").Trim() -imatch '\Ay(es)?\z' }
 
@@ -229,19 +228,6 @@ function Test-PCStewardKeySaved {
     $listed = @(& cmdkey.exe /list)
     return @($listed | Where-Object { ([string]$_).Contains('target=' + $credentialTarget) }).Count -gt 0
 }
-# As the app compares two versions: dotted numbers, where 1.2 and 1.2.0 are the same. Anything else must be the same text.
-function Test-PCStewardSameVersion([string]$First, [string]$Second) {
-    $pattern = '\A[0-9]{1,9}(\.[0-9]{1,9})*\z'
-    if ($First -cnotmatch $pattern -or $Second -cnotmatch $pattern) { return $First -ieq $Second }
-    $left = @($First.Split('.') | ForEach-Object { [int]$_ }); $right = @($Second.Split('.') | ForEach-Object { [int]$_ })
-    for ($index = 0; $index -lt [Math]::Max($left.Count, $right.Count); $index++) {
-        $a = 0; $b = 0
-        if ($index -lt $left.Count) { $a = $left[$index] }
-        if ($index -lt $right.Count) { $b = $right[$index] }
-        if ($a -ne $b) { return $false }
-    }
-    return $true
-}
 function Get-PCStewardName([string[]]$Names, $Number) {
     if ($null -ne $Number -and [long]$Number -ge 0 -and [long]$Number -lt $Names.Count) { return $Names[[int]$Number] }
     return "number $Number"
@@ -256,7 +242,7 @@ function Read-PCStewardResults([DateTimeOffset]$Since) {
         $tables = @(Read-PCStewardRows $copy "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_version_findings','ai_version_shadow_results')" @('name'))
         $checked = [ordered]@{}; $compared = [ordered]@{}
         if ($tables.Count -eq 2) {
-            foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,verdict,reason,installed_version,page_version,quote,requested_url,final_url,read_by,output_tokens,checked_at FROM ai_version_findings ORDER BY id' @('key', 'verdict', 'reason', 'installed', 'page', 'quote', 'requested', 'final', 'readBy', 'tokens', 'at')) {
+            foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,verdict,reason,installed_version,page_version,quote,output_tokens,checked_at FROM ai_version_findings ORDER BY id' @('key', 'verdict', 'reason', 'installed', 'page', 'quote', 'tokens', 'at')) {
                 if (& $recent $row.at) { $checked[[string]$row.key] = $row }
             }
             foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,winget_version,outcome,verdict,reason,page_version,output_tokens,checked_at FROM ai_version_shadow_results ORDER BY id' @('key', 'winget', 'outcome', 'verdict', 'reason', 'page', 'tokens', 'at')) {
@@ -273,55 +259,40 @@ function Read-PCStewardResults([DateTimeOffset]$Since) {
     }
 }
 
-# Asks for the owner's own version of each checked app (Claude's answer is shown only in the record, so it can't sway them),
-# scores both samples and writes the record. Returns its path.
+# Writes the record: what Claude found, app by app, and why it couldn't tell for the rest. Returns its path.
 function Write-PCStewardRecord($Results, $Build) {
-    $rows = @(); $agree = 0; $disagree = 0; $unknown = 0; $cantTell = 0; $notChecked = 0; $outOfOutput = 0; $notScored = 0
-    $ask = !$NoQuestions
-    $toAsk = @($Results.Checked | Where-Object { (Get-PCStewardName $reasonNames $_.reason) -cnotin $notMeasured })
-    if ($ask -and $toAsk.Count -gt 0) {
-        Write-Host ''
-        Write-Host "Your own check of $($toAsk.Count) app(s). For each one, its page opens in your browser." -ForegroundColor Cyan
-        Write-Host 'Type the latest stable version you see there. ? = you cannot tell. Enter = skip this app. stop = skip the rest.'
-    }
-    $number = 0
-    foreach ($item in $Results.Checked) {
+    $newer = @(); $current = @(); $why = @{}; $outOfOutput = 0
+    foreach ($item in @($Results.Checked | Sort-Object { $_.name })) {
         $reason = Get-PCStewardName $reasonNames $item.reason; $verdict = Get-PCStewardName $verdictNames $item.verdict
-        $mine = ''; $score = ''
         if ($reason -ceq 'OutputLimitReached') { $outOfOutput++ }
-        if ($reason -cin $notMeasured) { $score = 'not asked'; $notScored++ }
+        $row = '| ' + (@($item.name, (Format-PCStewardText $item.installed 40), (Format-PCStewardText $item.page 40), (Format-PCStewardText $item.quote), (Format-PCStewardText $item.tokens)) -join ' | ') + ' |'
+        if ($verdict -ceq 'NewerVersionFound') { $newer += $row }
+        elseif ($verdict -ceq 'MatchesVendorPage') { $current += $row }
         else {
-            $number++
-            if ($ask) {
-                $page = [string]$item.final
-                if (!$page) { $page = [string]$item.requested }
-                Open-PCStewardPage $page
-                $mine = Format-PCStewardText (Read-Host "[$number of $($toAsk.Count)] $($item.name) (you have $(Format-PCStewardText $item.installed 40)). Latest version") 60
-                if ($mine -ieq 'stop') { $ask = $false; $mine = '' }
-                if ($mine -imatch '\Av\s*(?=[0-9])') { $mine = $mine.Substring($Matches[0].Length) }
-            }
-            if (!$mine) { $score = 'not checked'; $notChecked++ }
-            elseif ($mine -ceq '?') { $score = 'cannot tell'; $cantTell++ }
-            elseif ($verdict -ceq 'Unknown') { $score = 'unknown'; $unknown++ }
-            elseif (Test-PCStewardSameVersion ([string]$item.page).Trim() $mine) { $score = 'agree'; $agree++ }
-            else { $score = 'disagree'; $disagree++ }
+            if (!$why.ContainsKey($reason)) { $why[$reason] = @() }
+            $why[$reason] += $item.name
         }
-        $found = $verdict
-        if ($verdict -ceq 'Unknown') { $found = "Unknown ($reason)" }
-        $rows += '| ' + (@($item.name, (Format-PCStewardText $item.installed 40), $mine, $found, (Format-PCStewardText $item.page 40), (Format-PCStewardText $item.quote), (Format-PCStewardText $item.tokens), $score) -join ' | ') + ' |'
     }
+    $cannotTell = 0
+    $whyLines = @(foreach ($reason in @($why.Keys | Sort-Object { -$why[$_].Count }, { $_ })) {
+        $cannotTell += $why[$reason].Count
+        $words = $reason
+        if ($reasonWords.ContainsKey($reason)) { $words = "$($reasonWords[$reason]) ($reason)" }
+        "- $($why[$reason].Count), $($words): $($why[$reason] -join ', ')"
+    })
     $shadow = @{ Agrees = 0; Disagrees = 0; Unknown = 0 }; $shadowRows = @()
     foreach ($item in @($Results.Compared | Sort-Object { (Get-PCStewardName $outcomeNames $_.outcome) -cne 'Disagrees' }, { $_.name })) {
         $outcome = Get-PCStewardName $outcomeNames $item.outcome; $reason = Get-PCStewardName $reasonNames $item.reason
         if ($shadow.ContainsKey($outcome)) { $shadow[$outcome]++ }
         if ($reason -ceq 'OutputLimitReached') { $outOfOutput++ }
-        $right = ''
-        if (!$NoQuestions -and $outcome -ceq 'Disagrees') {
-            $right = Format-PCStewardText (Read-Host "$($item.name): WinGet says $(Format-PCStewardText $item.winget 40), Claude read $(Format-PCStewardText $item.page 40). Which is right? (w = WinGet, c = Claude, Enter = skip)") 20
-            if ($right -ieq 'w') { $right = 'WinGet' } elseif ($right -ieq 'c') { $right = 'Claude' }
-        }
-        $shadowRows += '| ' + (@($item.name, (Format-PCStewardText $item.winget 40), (Format-PCStewardText $item.page 40), $outcome, $(if ($reason -ceq 'None') { '' } else { $reason }), (Format-PCStewardText $item.tokens), $right) -join ' | ') + ' |'
+        $shadowRows += '| ' + (@($item.name, (Format-PCStewardText $item.winget 40), (Format-PCStewardText $item.page 40), $outcome, $(if ($reason -ceq 'None') { '' } else { $reason }), (Format-PCStewardText $item.tokens)) -join ' | ') + ' |'
     }
+    # The spending rules as they stand now, so a run that sent nothing can be explained from the record alone.
+    $after = Read-PCStewardAiState
+    $paused = 'no'
+    if ($after.Review) { $paused = 'yes' }
+    $spending = 'not read'
+    if ($after.Version -ge $databaseVersion) { $spending = "per request $(Format-PCStewardDollars $after.Cap), per month $(Format-PCStewardDollars $after.Month), test used $(Format-PCStewardDollars $after.TestUsed) of $(Format-PCStewardDollars $envelope), earlier use $($after.Continuity), paused for review $paused" }
     $cost = [long]0; $tokens = @()
     foreach ($request in $Results.Requests) {
         $cost += [long]$request.committed
@@ -335,16 +306,20 @@ function Write-PCStewardRecord($Results, $Build) {
         '# Claude version check: test results', '',
         "- Written: $((Get-Date).ToString('yyyy-MM-dd HH:mm', $invariant))",
         "- Build: $Build",
-        "- Hand-checked score: agree $agree, disagree $disagree, unknown $unknown (cannot tell $cantTell, not checked by you $notChecked, not asked $notScored)",
+        "- New version available: $($newer.Count)",
+        "- Up to date: $($current.Count)",
+        "- Couldn't tell: $cannotTell",
         "- WinGet comparison: agree $($shadow.Agrees), disagree $($shadow.Disagrees), unknown $($shadow.Unknown)",
         "- Ran out of output: $outOfOutput",
         "- Output tokens per request: $tokenLine",
         "- Requests to Claude: $($Results.Requests.Count) ($states)",
-        "- Cost as PC Steward counts it: $(Format-PCStewardDollars $cost)", '',
-        '## Apps with no update source', '',
-        '| App | Installed | Your version | Result | Version on the page | Quote | Output tokens | Score |', '|---|---|---|---|---|---|---|---|')
-    $lines += $rows
-    $lines += @('', '## Comparison with WinGet', '', '| App | WinGet | Version on the page | Outcome | Why | Output tokens | Who was right |', '|---|---|---|---|---|---|---|')
+        "- Cost as PC Steward counts it: $(Format-PCStewardDollars $cost)",
+        "- Spending rules after the test: $spending")
+    $header = @('| App | Installed | Latest found | Quote | Output tokens |', '|---|---|---|---|---|')
+    if ($newer.Count -gt 0) { $lines += @('', '## New version available', '') + $header + $newer }
+    if ($current.Count -gt 0) { $lines += @('', '## Up to date', '') + $header + $current }
+    if ($whyLines.Count -gt 0) { $lines += @('', "## Couldn't tell", '') + $whyLines }
+    $lines += @('', '## Comparison with WinGet', '', '| App | WinGet | Latest found | Outcome | Why | Output tokens |', '|---|---|---|---|---|---|')
     $lines += $shadowRows
     $null = New-Item -ItemType Directory -Path $work -Force
     $record = Join-Path $work 'claude-test-results.md'
@@ -465,10 +440,10 @@ if ($state) {
     Write-Host "Copied PC Steward's database as it was to $(Join-Path $work 'app-data-before-test')."
 }
 $started = [DateTimeOffset]::UtcNow
-$steps = @("Settings > AI explanations > Connect Anthropic: paste your key. (Make one on the page that opens in your browser.)")
+$steps = @("Settings > AI explanations > Connect Anthropic: paste your key. If you need one, make it at $keysPage.")
 $steps += $todo
 $steps += @(
-    "Confirm prices: 4.00 input, 0.20 cached input, 20.00 output. Check them against Anthropic's page, then tick the box.",
+    "Confirm prices: 4.00 input, 0.20 cached input, 20.00 output. Check them against $pricingPage, then tick the box.",
     'Updates: Check for updates, and wait for it to finish.',
     "Cyber Essentials: Check this PC. Then, under 'Check apps with AI', Prepare a check. Read what would be sent, then 'Send these to Claude'.",
     "Under 'How accurate is it?', Compare with WinGet. Read it, then 'Send these to Claude'.",
@@ -478,8 +453,6 @@ Write-Host 'PC Steward opens now. Your part, in the app:' -ForegroundColor Cyan
 for ($index = 0; $index -lt $steps.Count; $index++) { Write-Host "  $($index + 1). $($steps[$index])" }
 Write-Host 'This window waits, and carries on when you close PC Steward. Keep it open.'
 $null = Read-Host 'Press Enter to start'
-Open-PCStewardPage $pricingPage
-Open-PCStewardPage $keysPage
 $results = $null
 while ($true) {
     $process = Start-Process -FilePath (Join-Path $app 'PCSteward.Desktop.exe') -WorkingDirectory $app -PassThru

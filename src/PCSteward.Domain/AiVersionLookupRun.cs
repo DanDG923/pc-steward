@@ -271,7 +271,7 @@ public sealed record AiVersionShadowResult(
     }
 
     /// <summary>False for an app that ended as Unknown only because it was never asked about.</summary>
-    public static bool IsMeasured(AiVersionReason reason) => reason is not (AiVersionReason.ModelNotAsked or AiVersionReason.OverRunCap);
+    public static bool IsMeasured(AiVersionReason reason) => !AiVersionReasons.WasNotAsked(reason);
 
     /// <summary>The score of each app's newest result.</summary>
     public static AiVersionShadowScore ScoreOf(IEnumerable<AiVersionShadowResult> results)

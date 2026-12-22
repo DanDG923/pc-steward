@@ -60,6 +60,11 @@ public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? 
     /// <summary>Output tokens the provider reported (thinking included), when its usage could be trusted (outside review item 5).</summary>
     public long? OutputTokens { get; init; }
 
+    /// <summary>For <see cref="AiVersionModelOutcome.NotSent"/>: why, so the owner is told instead of only "Not sent".</summary>
+    public AiVersionReason NotSentReason { get; init; } = AiVersionReason.ModelNotAsked;
+
+    public static AiVersionModelReply NotSent(AiVersionReason reason) => new(AiVersionModelOutcome.NotSent, null) { NotSentReason = reason };
+
     public static AiVersionModelReply Of(AiVersionModelOutcome outcome) => new(outcome, null);
 }
 
@@ -290,7 +295,7 @@ public sealed class AiVersionLookupWorkflow
                 AiVersionModelOutcome.Answered => AiVersionFindingRules.Decide(request, installedVersion, page, AiVersionAnswerReader.Read(reply.AnswerText), utcNow()),
                 AiVersionModelOutcome.NoUsableAnswer => NotAnswered(AiVersionReason.AnswerMalformed),
                 AiVersionModelOutcome.RanOutOfOutput => NotAnswered(AiVersionReason.OutputLimitReached),
-                AiVersionModelOutcome.NotSent => NotAnswered(AiVersionReason.ModelNotAsked),
+                AiVersionModelOutcome.NotSent => NotAnswered(reply.NotSentReason),
                 _ => NotAnswered(AiVersionReason.ModelCallFailed),
             };
             findings.Add(finding with { ModelOutputTokens = reply.OutputTokens });

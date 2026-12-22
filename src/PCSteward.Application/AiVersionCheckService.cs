@@ -60,15 +60,28 @@ public enum AiVersionCheckBlock
     /// <summary>No reviewed model's provider has a saved key.</summary>
     NoModelWithKey,
     PricesNotConfirmed,
+
+    /// <summary>The spending rules would refuse every request now; <see cref="AiVersionCheckReadiness.Spending"/> says which.</summary>
+    SpendingRefused,
     Unavailable,
 }
 
 /// <summary>What a run would use: the model and the confirmed prices it is priced at, or why there is none.</summary>
 public sealed record AiVersionCheckReadiness(AdvisoryAiModelProfile? Model, AdvisoryAiTariff? Tariff, AiVersionCheckBlock Block)
 {
+    /// <summary>For <see cref="AiVersionCheckBlock.SpendingRefused"/>: the rule that refuses it.</summary>
+    public AdvisoryAiReservationProblem Spending { get; init; }
+
+    /// <summary>Plain words for why nothing can be sent, or empty.</summary>
+    public string Why => Block == AiVersionCheckBlock.SpendingRefused
+        ? AdvisoryAiReservationRule.Explain(Spending) + " Nothing was sent."
+        : AiVersionCheckService.BlockText(Block);
+
     public bool CanPrepare => Block == AiVersionCheckBlock.None && Model is not null && Tariff is not null;
 
     public static AiVersionCheckReadiness Blocked(AiVersionCheckBlock block) => new(null, null, block);
+
+    public static AiVersionCheckReadiness Refused(AdvisoryAiReservationProblem problem) => Blocked(AiVersionCheckBlock.SpendingRefused) with { Spending = problem };
 }
 
 /// <summary>
@@ -80,7 +93,8 @@ public sealed record AiVersionCheckRunParts(
     IAdvisoryAiSettingsStore Settings,
     IAdvisoryAiLedger Ledger,
     IReadOnlyList<AdvisoryAiModelProfile> ReviewedModels,
-    IAdvisoryAiCredentialStore Credentials);
+    IAdvisoryAiCredentialStore Credentials,
+    AdvisoryAiPaidRequestMode Mode);
 
 /// <summary>
 /// FR-AIV-01–10 (ADR-038): the AI check's one service for the desktop page. Loading reads the apps' own addresses, the saved pages
@@ -243,7 +257,25 @@ public sealed class AiVersionCheckService
         AdvisoryAiTariff? tariff = await run.Settings.GetLatestTariffAsync(model.ModelId, model.ServiceTier, cancellationToken).ConfigureAwait(false);
         if (tariff is null || !tariff.IsCurrent(utcNow()) || tariff.Validate(model) != AdvisoryAiTariffProblem.None)
             return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.PricesNotConfirmed);
-        return new(model, tariff, AiVersionCheckBlock.None);
+        // The state of the spending record (earlier use, a pause, a new month…) is checked before any page is fetched, at no cost.
+        AdvisoryAiReservationProblem problem = await run.Ledger.CheckReservationAsync(MicroUsd.Zero, run.Mode, tariff, model, utcNow(), cancellationToken).ConfigureAwait(false);
+        return problem == AdvisoryAiReservationProblem.None ? new(model, tariff, AiVersionCheckBlock.None) : AiVersionCheckReadiness.Refused(problem);
+    }
+
+    /// <summary>
+    /// Whether the spending rules would refuse every request in <paramref name="preview"/> now, checked with its cheapest one, so the
+    /// owner is never asked to approve a run that can't be sent. Reads the limits and the ledger; each request is still reserved on
+    /// its own when it is sent. A preview with nothing to send is never refused.
+    /// </summary>
+    public async Task<AiVersionCheckReadiness> SendReadinessAsync(AiVersionRunPreview preview, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        if (run is null) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NotInThisBuild);
+        AiVersionCheckReadiness ready = new(preview.Model, preview.Tariff, AiVersionCheckBlock.None);
+        if (preview.Plan.Included.Count == 0) return ready;
+        MicroUsd cheapest = new(preview.Plan.Included.Min(planned => planned.WorstCase.Value));
+        AdvisoryAiReservationProblem problem = await run.Ledger.CheckReservationAsync(cheapest, run.Mode, preview.Tariff, preview.Model, utcNow(), cancellationToken).ConfigureAwait(false);
+        return problem == AdvisoryAiReservationProblem.None ? ready : AiVersionCheckReadiness.Refused(problem);
     }
 
     /// <summary>
@@ -321,6 +353,7 @@ public sealed class AiVersionCheckService
         AiVersionCheckBlock.NotConnected => "AI isn't connected. Connect it in Settings first.",
         AiVersionCheckBlock.NoModelWithKey => "No AI key that this check can use is saved. Add your Anthropic key in Settings first.",
         AiVersionCheckBlock.PricesNotConfirmed => "Confirm the model's current prices in Settings first. Confirmed prices last 24 hours.",
+        AiVersionCheckBlock.SpendingRefused => "Your AI spending rules don't allow a request just now. Nothing was sent.",
         AiVersionCheckBlock.Unavailable => "PC Steward couldn't read its AI settings just now. Nothing was fetched or sent. Try again.",
         _ => "The AI check can't run just now.",
     };

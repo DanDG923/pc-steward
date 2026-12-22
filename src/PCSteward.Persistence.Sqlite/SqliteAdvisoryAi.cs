@@ -290,6 +290,21 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
         }
     }
 
+    public async Task<AdvisoryAiReservationProblem> CheckReservationAsync(MicroUsd reservation, AdvisoryAiPaidRequestMode mode, AdvisoryAiTariff tariff,
+        AdvisoryAiModelProfile model, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tariff);
+        ArgumentNullException.ThrowIfNull(model);
+        await using SqliteConnection connection = await OpenAiAsync(cancellationToken).ConfigureAwait(false);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
+        AdvisoryAiLedgerSnapshot? snapshot = await SnapshotAsync(connection, transaction, AdvisoryAiPeriod.Of(nowUtc), nowUtc, cancellationToken).ConfigureAwait(false);
+        if (snapshot is null) return AdvisoryAiReservationProblem.LedgerNeedsReview;
+        AdvisoryAiSettings? stored = await ReadSettingsAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        return stored is not { Connected: true }
+            ? AdvisoryAiReservationProblem.ApprovalOutdated
+            : AdvisoryAiReservationRule.Check(reservation, stored.Limits, snapshot with { RequestInFlight = false }, mode, tariff, model, nowUtc);
+    }
+
     /// <summary>The commitments and ledger-wide gates, read inside the reservation's write transaction. Null when a row is invalid.</summary>
     private static async Task<AdvisoryAiLedgerSnapshot?> SnapshotAsync(SqliteConnection connection, SqliteTransaction transaction, AdvisoryAiPeriod period, DateTimeOffset nowUtc,
         CancellationToken cancellationToken)

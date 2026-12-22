@@ -265,7 +265,7 @@ public sealed partial class MainWindow
             AiVersionCheckReadiness ready;
             try { ready = await DataOperationLease.RunReadAsync(token => compareWithWinget ? check.ComparisonReadinessAsync(state, null, token) : check.ReadinessAsync(state, null, token), CancellationToken.None); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { ready = AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.Unavailable); }
-            if (!ready.CanPrepare) { aiVersionMessage = AiVersionCheckService.BlockText(ready.Block); return; }
+            if (!ready.CanPrepare) { aiVersionMessage = ready.Why; return; }
 
             AiVersionRunPreview? preview;
             AiVersionPreviewView? view;
@@ -281,6 +281,12 @@ public sealed partial class MainWindow
             }
             catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "PC Steward couldn't prepare the check just now. Nothing was sent."; return; }
             if (windowClosed || preview is null || view is null) return;
+            // Never ask the owner to approve a run the spending rules would refuse: say which rule instead.
+            AiVersionCheckReadiness sendable;
+            try { sendable = await DataOperationLease.RunReadAsync(token => check.SendReadinessAsync(preview, token), CancellationToken.None); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { sendable = AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.Unavailable); }
+            if (windowClosed) return;
+            if (!sendable.CanPrepare) { aiVersionMessage = sendable.Why; return; }
             aiVersionMessage = null;
             if (!await ShowAiVersionPreviewAsync(preview, view, comparison)) { invoker.Focus(FocusState.Programmatic); return; }
             if (HasActiveOperation) { await ShowDataOperationUnavailableAsync(); return; }
@@ -292,7 +298,7 @@ public sealed partial class MainWindow
                 IReadOnlyList<AiVersionShadowResult> compared;
                 try { compared = await DataOperationLease.RunAsync(token => check.RunComparisonAsync(comparison, token), CancellationToken.None); }
                 catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "The comparison didn't finish. Anything already sent is recorded in your AI spending."; return; }
-                aiVersionMessage = compared.Count == 0 ? "Nothing was compared: no request was sent." : $"Comparison finished: {compared.Count} {(compared.Count == 1 ? "app" : "apps")} compared with WinGet.";
+                aiVersionMessage = compared.Count == 0 ? "Nothing was compared: no request was sent. Settings shows your AI spending limits and any pause." : $"Comparison finished: {compared.Count} {(compared.Count == 1 ? "app" : "apps")} compared with WinGet.";
                 AnnounceCompletion(OperationAnnouncements.Completed("Comparison with WinGet finished"), "ai-version-compared");
                 if (advisoryAiSetup is not null) await LoadAdvisoryAiAsync();
                 return;
@@ -300,8 +306,7 @@ public sealed partial class MainWindow
             IReadOnlyList<AiVersionFinding> findings;
             try { findings = await DataOperationLease.RunAsync(token => check.RunAsync(preview, token), CancellationToken.None); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { aiVersionMessage = "The check didn't finish. Anything already sent is recorded in your AI spending."; return; }
-            int newer = findings.Count(finding => AiVersionCeRules.EffectOf(finding) == AiVersionCeEffect.ConfirmNewerAgeUnknown);
-            aiVersionMessage = newer == 0 ? "Check finished. No page showed a newer version." : $"Check finished. {newer} {(newer == 1 ? "app's page shows" : "apps' pages show")} a newer version.";
+            aiVersionMessage = AiVersionCheckPresentation.RunSummary(findings);
             AnnounceCompletion(OperationAnnouncements.Completed("AI app check finished"), "ai-version-checked");
             if (advisoryAiSetup is not null) await LoadAdvisoryAiAsync();
         }

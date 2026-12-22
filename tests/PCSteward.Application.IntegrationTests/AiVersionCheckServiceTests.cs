@@ -124,6 +124,9 @@ public sealed class AiVersionCheckServiceTests
         Assert.AreEqual(AiVersionCheckBlock.PricesNotConfirmed, (await service.ReadinessAsync(state, null, CancellationToken.None)).Block);
 
         AdvisoryAiTariff confirmed = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None) ?? throw new AssertFailedException("The prices were not confirmed.");
+        AiVersionCheckReadiness unanswered = await service.ReadinessAsync(state, null, CancellationToken.None);
+        Assert.AreEqual(AdvisoryAiReservationProblem.ContinuityNotEstablished, unanswered.Spending, "The question about earlier AI use comes first.");
+        await fixture.Store.DeclareContinuityAsync(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, CancellationToken.None);
         AiVersionCheckReadiness ready = await service.ReadinessAsync(state, null, CancellationToken.None);
         Assert.IsTrue(ready.CanPrepare);
         Assert.AreEqual(Claude, ready.Model);
@@ -139,8 +142,7 @@ public sealed class AiVersionCheckServiceTests
     public async Task ARunSendsTheApprovedPreviewAndSavesAFindingForEveryApp()
     {
         await using Fixture fixture = await Fixture.CreateAsync();
-        await fixture.Store.SetConnectedAsync(true, Now, CancellationToken.None);
-        _ = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None);
+        _ = await fixture.ConnectAsync();
         FakePages pages = new(source => source.Url.Host == "editor.example.com" ? "<h1>Example Editor 1.4.2 is the latest release</h1>" : null);
         FakeModel model = new();
         AiVersionCheckService service = fixture.Service(pages, model, present: true,
@@ -168,6 +170,70 @@ public sealed class AiVersionCheckServiceTests
     }
 
     [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    [TestCategory("FR-BUD-01")]
+    [DataRow(AdvisoryAiPaidRequestMode.Ordinary)]
+    [DataRow(AdvisoryAiPaidRequestMode.FirstLiveTest)]
+    public async Task ARunTheSpendingRecordWouldRefuseIsStoppedBeforeAnyPageIsFetched(AdvisoryAiPaidRequestMode mode)
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        _ = await fixture.ConnectAsync(AdvisoryAiContinuity.PriorUseUnknown);
+        AiVersionCheckService service = fixture.Service(new FakePages(_ => throw new AssertFailedException("Nothing is fetched.")), new FakeModel(), present: true,
+            declared: [new("editor", "https://editor.example.com/download", null)], mode: mode);
+        AiVersionCheckState state = await service.LoadAsync([new("editor", "Example Editor", "Example Ltd", "1.3.0")], CancellationToken.None);
+
+        AiVersionCheckReadiness ready = await service.ReadinessAsync(state, null, CancellationToken.None);
+
+        Assert.IsFalse(ready.CanPrepare);
+        Assert.AreEqual(AiVersionCheckBlock.SpendingRefused, ready.Block);
+        Assert.AreEqual(AdvisoryAiReservationProblem.PriorUseUnknown, ready.Spending);
+        StringAssert.StartsWith(ready.Why, AdvisoryAiReservationRule.Explain(AdvisoryAiReservationProblem.PriorUseUnknown));
+        Assert.AreEqual((null, null), await service.PrepareAsync(state, ready, CancellationToken.None));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ARunNoLimitAllowsIsNeverOfferedForApprovalAndSaysWhichLimit()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        _ = await fixture.ConnectAsync();
+        AiVersionCheckService service = fixture.Service(new FakePages(_ => "<h1>Example Editor 1.4.2 is the latest release</h1>"), new FakeModel(), present: true,
+            declared: [new("editor", "https://editor.example.com/download", null)]);
+        AiVersionCheckState state = await service.LoadAsync([new("editor", "Example Editor", "Example Ltd", "1.3.0")], CancellationToken.None);
+        AiVersionCheckReadiness ready = await service.ReadinessAsync(state, null, CancellationToken.None);
+        (AiVersionRunPreview? preview, _) = await service.PrepareAsync(state, ready, CancellationToken.None);
+        Assert.IsNotNull(preview);
+        MicroUsd worst = preview.Plan.Included.Single().WorstCase;
+        Assert.IsTrue((await service.SendReadinessAsync(preview, CancellationToken.None)).CanPrepare);
+
+        async Task<AiVersionCheckReadiness> WithCapAsync(MicroUsd cap)
+        {
+            AdvisoryAiSettings settings = await fixture.Store.GetSettingsAsync(CancellationToken.None);
+            Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await fixture.Store.SaveLimitsAsync(settings.Limits with { RequestCap = cap }, settings.SettingsVersion, CancellationToken.None));
+            return await service.SendReadinessAsync(preview, CancellationToken.None);
+        }
+
+        Assert.IsTrue((await WithCapAsync(worst)).CanPrepare, "Exactly at the limit is allowed.");
+        AiVersionCheckReadiness refused = await WithCapAsync(new(worst.Value - 1));
+        Assert.AreEqual(AdvisoryAiReservationProblem.AboveRequestCap, refused.Spending);
+        StringAssert.StartsWith(refused.Why, "The most this request could cost is more than your limit per request.");
+        Assert.AreEqual(0, (await fixture.Store.GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None)).Outstanding.Value, "Checking reserves nothing.");
+
+        // A request a crash left unfinished doesn't block the check for good: a run recovers it first.
+        Assert.IsTrue((await WithCapAsync(new(250_000))).CanPrepare);
+        AdvisoryAiSettings now = await fixture.Store.GetSettingsAsync(CancellationToken.None);
+        AdvisoryAiReservationRequest interrupted = new(Guid.NewGuid(), Claude.ModelId, Claude.ProfileVersion, now.BindingFor(preview.Tariff), 16_384, 2_048, worst, false, Now.AddMinutes(1));
+        Assert.IsTrue((await fixture.Store.ReserveAsync(interrupted, now.Limits, AdvisoryAiPaidRequestMode.Ordinary, preview.Tariff, Claude, CancellationToken.None)).Reserved);
+        Assert.IsTrue((await service.SendReadinessAsync(preview, CancellationToken.None)).CanPrepare);
+
+        await fixture.Store.SetConnectedAsync(false, Now, CancellationToken.None);
+        Assert.AreEqual(AdvisoryAiReservationProblem.ApprovalOutdated, (await service.SendReadinessAsync(preview, CancellationToken.None)).Spending);
+        AiVersionRunPreview nothing = preview with { Plan = AiVersionRunPlan.Create([], preview.Tariff, AiVersionRunSettings.Defaults) };
+        Assert.IsTrue((await service.SendReadinessAsync(nothing, CancellationToken.None)).CanPrepare, "A preview with nothing to send still shows its results.");
+    }
+
+    [TestMethod]
     [TestCategory("FR-AIV-09")]
     public void TheComparisonsAppsAreThoseWinGetKnowsAndNeverTheChecksOwn()
     {
@@ -186,8 +252,7 @@ public sealed class AiVersionCheckServiceTests
     public async Task AComparisonSavesScoresOnlyAndNeverSendsWinGetsVersion()
     {
         await using Fixture fixture = await Fixture.CreateAsync();
-        await fixture.Store.SetConnectedAsync(true, Now, CancellationToken.None);
-        _ = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None);
+        _ = await fixture.ConnectAsync();
         FakePages pages = new(source => source.Url.Host == "editor.example.com" ? "<h1>Example Editor 1.4.2 is the latest release</h1>" : null);
         FakeModel model = new();
         AiVersionCheckService service = fixture.Service(pages, model, present: true,
@@ -226,8 +291,7 @@ public sealed class AiVersionCheckServiceTests
     public async Task AComparisonStartsWithAppsNotComparedYetAndFetchesOneRunsWorth()
     {
         await using Fixture fixture = await Fixture.CreateAsync();
-        await fixture.Store.SetConnectedAsync(true, Now, CancellationToken.None);
-        _ = await fixture.Store.ConfirmTariffAsync(Fixture.Rates, CancellationToken.None);
+        _ = await fixture.ConnectAsync();
         string[] keys = [.. Enumerable.Range(0, 25).Select(index => $"app{index:00}")];
         FakePages pages = new(_ => null);
         AiVersionCheckService service = fixture.Service(pages, new FakeModel(), present: true, declared: [.. keys.Select(key => new AiVersionDeclaredUrls(key, $"https://{key}.example.com/", null))]);
@@ -321,10 +385,19 @@ public sealed class AiVersionCheckServiceTests
             return new(path, store);
         }
 
-        public AiVersionCheckService Service(FakePages pages, FakeModel model, bool present, IReadOnlyCollection<AiVersionDeclaredUrls>? declared = null, DateTimeOffset? clock = null)
+        /// <summary>Connected, with confirmed prices and no earlier AI use: what a first paid request needs.</summary>
+        public async Task<AdvisoryAiTariff> ConnectAsync(AdvisoryAiContinuity earlierUse = AdvisoryAiContinuity.DeclaredNoPriorUse)
+        {
+            await Store.SetConnectedAsync(true, Now, CancellationToken.None);
+            await Store.DeclareContinuityAsync(earlierUse, Now, CancellationToken.None);
+            return await Store.ConfirmTariffAsync(Rates, CancellationToken.None) ?? throw new AssertFailedException("The prices were not confirmed.");
+        }
+
+        public AiVersionCheckService Service(FakePages pages, FakeModel model, bool present, IReadOnlyCollection<AiVersionDeclaredUrls>? declared = null, DateTimeOffset? clock = null,
+            AdvisoryAiPaidRequestMode mode = AdvisoryAiPaidRequestMode.Ordinary)
         {
             DateTimeOffset at = clock ?? Now.AddMinutes(1);
-            AiVersionCheckRunParts run = new(new AiVersionLookupWorkflow(pages, model, () => at), Store, Store, [Claude], new FakeKeys(present));
+            AiVersionCheckRunParts run = new(new AiVersionLookupWorkflow(pages, model, () => at), Store, Store, [Claude], new FakeKeys(present), mode);
             return new(Store, _ => declared is null ? throw new IOException("The registry couldn't be read.") : Task.FromResult<IReadOnlyCollection<AiVersionDeclaredUrls>?>(declared), run, () => at);
         }
 

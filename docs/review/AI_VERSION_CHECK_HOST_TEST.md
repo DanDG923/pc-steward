@@ -1,6 +1,6 @@
 # AI version check: host test on the owner's PC (Claude test build)
 
-**Purpose:** the first use of the AI check for outdated apps (ADR-038 rule 22 and 23): real Claude Opus 5.6 requests at high effort, on the owner's own "No update source" apps, inside the $1 first-live-test envelope. It records both accuracy scores (hand-checked, and compared with WinGet), the output tokens each request used (thinking included), what it cost, and how the "Check apps with AI" section looks on Windows.
+**Purpose:** the first use of the AI check for outdated apps (ADR-038 rule 22 and 23): real Claude Opus 5.6 requests at high effort, on the owner's own "No update source" apps, inside the $1 first-live-test envelope. It records what the check found, its score against WinGet, the output tokens each request used (thinking included), what it cost, and how the "Check apps with AI" section looks on Windows.
 
 **What it is not:** a release, an install, or a change to any app. The Claude test build can't update apps, change the scheduled check, clear or reset data, or update itself. Every finding is a note; nothing is installed or offered.
 
@@ -8,7 +8,7 @@
 
 - The pull request that moves the Claude test build to Claude Opus 5.6 is merged into `v3/ce-plus`. If you already made a build with `claude-opus-5-5`, delete it and make a new one.
 - An Anthropic API key from your own Console organisation (the individual one with the $200 monthly credits, not enrolled in any programme). A new key named, for example, "PC Steward test" makes it easy to revoke afterwards.
-- About 30 minutes, plus the time to look up a handful of versions by hand.
+- About 30 minutes.
 
 ## One command
 
@@ -18,13 +18,13 @@
 git fetch -q origin v3/ce-plus; git show origin/v3/ce-plus:scripts/Start-PCStewardClaudeTest.ps1 | Set-Content -Encoding Ascii $env:TEMP\claude-test.ps1; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\claude-test.ps1
 ```
 
-It builds (or reuses a green build of the same commit), downloads and checks the test build, checks this PC is ready, copies PC Steward's database as it was, starts the test build and waits. When you close the app it reads the results, asks for your own version of each app (opening each page), scores both samples, writes the record, checks your key is gone and deletes the test build.
+It builds (or reuses a green build of the same commit), downloads and checks the test build, checks this PC is ready, copies PC Steward's database as it was, starts the test build and waits. When you close the app it reads the results and writes the record: new versions available, apps that are up to date, why it couldn't tell for the rest, the score against WinGet and your spending rules as they stood. Then it checks your key is gone and deletes the test build. It opens no web page and asks you for no version.
 
 **Yours, in the app:** paste the API key, confirm the prices, run the two checks (reading each preview before you send it), and Disconnect. The script never sees the key, confirms a price or approves a run.
 
 `-CheckOnly` only reports where things stand. If you closed the window too early, `-RecordOnly` writes the results of the last 24 hours again.
 
-The rest of this page is the same test by hand.
+The rest of this page is the same test by hand. It also covers the hand-checked sample (steps 3 and 6), which the script leaves out; that sample is optional for you.
 
 ## 1. Build the Claude test build (GitHub, about 15 minutes)
 
@@ -47,7 +47,7 @@ It is framework-dependent: if Windows asks for the .NET 10 Desktop Runtime, inst
 ## 3. Choose the hand-checked sample
 
 1. **Cyber Essentials → Check apps with AI.** Note the coverage line: how many "No update source" apps have a page PC Steward may read. Write it down; it answers the outside review's question about coverage.
-2. A check takes every app that has a page, up to 18 in one run; there is no way to pick some of them. Each one sets aside about 11 cents and settles at its real, lower cost before the next is sent. The $1 test envelope is shared with any earlier AI test on this PC and with step 5. Once it can't hold another worst case, the remaining apps end as not sent.
+2. A check takes every app that has a page, up to 18 in one run; there is no way to pick some of them. Each one sets aside about 11 cents and settles at its real, lower cost before the next is sent. The $1 test envelope is shared with any earlier AI test on this PC and with step 5. Once it can't hold another worst case, the remaining apps end as not sent, with the reason. If your spending rules wouldn't allow even one request, PC Steward says which rule instead of showing a preview.
 3. For apps with no page, use **Save a page for an app…** with the maker's own download or release-notes page.
 4. **Before reading the results**, look up each app's latest stable version by hand on the maker's site and write it down. If you can't tell, write "can't tell": those apps are counted apart, not scored.
 

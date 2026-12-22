@@ -234,7 +234,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             WindowsCredentialManagerStore key = new(anthropic);
             IAiVersionModelClient model = new AiVersionLedgeredModelClient(database, database, key, new AnthropicVersionLookupClient(mode, reviewed), reviewed, mode,
                 () => DateTimeOffset.UtcNow, AdvisoryAiClockWatch.ForSystem());
-            run = new(new AiVersionLookupWorkflow(new VersionPageFetcher(), model, () => DateTimeOffset.UtcNow), database, database, reviewed, key);
+            run = new(new AiVersionLookupWorkflow(new VersionPageFetcher(), model, () => DateTimeOffset.UtcNow), database, database, reviewed, key, mode);
         }
         PCSteward.Inventory.Windows.RegistryDeclaredUrlReader addresses = new(new PCSteward.Inventory.Windows.WindowsUninstallRegistry());
         return new(database, token => Task.Run<IReadOnlyCollection<AiVersionDeclaredUrls>?>(() => addresses.ReadAll(token).Apps, token), run, () => DateTimeOffset.UtcNow, IdentityRedaction());
