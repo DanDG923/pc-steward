@@ -4,15 +4,18 @@ namespace PCSteward.Security.FixtureTests;
 
 /// <summary>
 /// Owner decision 2026-12-09: scripts/Start-PCStewardV3TestBuild.ps1 parses in Windows PowerShell 5.1, which it requires, and in
-/// PowerShell 7. It isn't run here: it needs the owner's GitHub sign-in and YubiKey.
+/// PowerShell 7. It isn't run here: it needs the owner's GitHub sign-in and YubiKey. The same goes for
+/// scripts/Start-PCStewardClaudeTest.ps1 (owner request 2026-12-22), whose results part ClaudeHostTestScriptTests runs.
 /// </summary>
 [TestClass]
 public sealed class V3TestBuildScriptTests
 {
     [TestMethod]
-    [DataRow("windows-powershell")]
-    [DataRow("pwsh")]
-    public async Task TheTestBuildScriptParses(string shell)
+    [DataRow("windows-powershell", "Start-PCStewardV3TestBuild.ps1")]
+    [DataRow("pwsh", "Start-PCStewardV3TestBuild.ps1")]
+    [DataRow("windows-powershell", "Start-PCStewardClaudeTest.ps1")]
+    [DataRow("pwsh", "Start-PCStewardClaudeTest.ps1")]
+    public async Task TheTestBuildScriptParses(string shell, string name)
     {
         string? executable = ResolveShell(shell);
         if (executable is null)
@@ -20,7 +23,7 @@ public sealed class V3TestBuildScriptTests
             if (shell == "windows-powershell") Assert.Inconclusive("Windows PowerShell 5.1 runs only on Windows; this row is Windows-CI evidence.");
             Assert.Inconclusive("PowerShell 7 (pwsh) is not on PATH.");
         }
-        string script = Path.Combine(FindRepositoryRoot(), "scripts", "Start-PCStewardV3TestBuild.ps1");
+        string script = Path.Combine(FindRepositoryRoot(), "scripts", name);
         string command = "$errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile('" + script.Replace("'", "''", StringComparison.Ordinal) +
             "', [ref]$null, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.ToString() }; exit 1 }; 'PARSED'";
         ProcessStartInfo start = new(executable!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };

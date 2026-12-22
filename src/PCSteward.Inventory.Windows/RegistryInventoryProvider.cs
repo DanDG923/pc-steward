@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using PCSteward.Application;
+using PCSteward.Domain;
 
 namespace PCSteward.Inventory.Windows;
 
@@ -137,8 +138,9 @@ public sealed class RegistryInventoryProvider
 }
 
 /// <summary>
-/// How a registry app is identified in the inventory: the scan's product and instance ids are hashes of these parts, so other
-/// readers of the same uninstall entry (the AI version check's address reader) name the same app.
+/// How a registry app is identified. <see cref="ProductId"/> and <see cref="InstanceId"/> are the scan's own working ids, one per
+/// entry. The inventory then stores each app under <see cref="ProductKey"/>, which other readers of the same uninstall entry (the
+/// AI version check's address reader) must use to name the same app.
 /// </summary>
 public static class RegistryInventoryIdentity
 {
@@ -152,8 +154,12 @@ public static class RegistryInventoryIdentity
 
     public static Guid InstanceId(string provider, string keyName, string scope, string architecture) => StableGuid($"instance|{provider}|{keyName}|{scope}|{architecture}");
 
-    /// <summary>The product's stable key as the inventory stores it.</summary>
-    public static string ProductKey(string provider, string keyName, string scope, string architecture) => ProductId(provider, keyName, scope, architecture).ToString("N");
+    /// <summary>
+    /// The product's stable key as the inventory stores it: the fingerprint the scan's normalization gives the entry, not
+    /// <see cref="ProductId"/>. It holds the key name only, so the same key name in two registry views is one app.
+    /// </summary>
+    public static string ProductKey(string keyName) => InventoryNormalization.ProductFingerprint(
+        new RawInstallEvidence(Provider, keyName, keyName, null, null, "Unknown", "Unknown", null, "Application", Provider));
 
     private static Guid StableGuid(string value) => new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)).AsSpan(0, 16));
 }
@@ -162,13 +168,14 @@ public sealed record RegistryDeclaredUrlResult(IReadOnlyCollection<AiVersionDecl
 
 /// <summary>
 /// FR-AIV-02: reads each visible app's <c>URLUpdateInfo</c> and <c>URLInfoAbout</c> when the owner opens the AI check, under the
-/// scan's own limits (entries per view, field length, hidden entries skipped). Nothing here is stored.
+/// scan's own limits (entries per view, field length, hidden entries skipped). An app with an entry in more than one view is given
+/// once, with the first address of each kind. Nothing here is stored.
 /// </summary>
 public sealed class RegistryDeclaredUrlReader(IUninstallRegistryDeclaredUrls registry)
 {
     public RegistryDeclaredUrlResult ReadAll(CancellationToken cancellationToken = default)
     {
-        List<AiVersionDeclaredUrls> apps = [];
+        OrderedDictionary<string, AiVersionDeclaredUrls> apps = new(StringComparer.Ordinal);
         List<string> warnings = [];
         foreach (RegistryViewKind view in Enum.GetValues<RegistryViewKind>())
         {
@@ -192,16 +199,16 @@ public sealed class RegistryDeclaredUrlReader(IUninstallRegistryDeclaredUrls reg
                     string? update = Url(entry, "URLUpdateInfo");
                     string? about = Url(entry, "URLInfoAbout");
                     if (update is null && about is null) continue;
-                    string key = RegistryInventoryIdentity.ProductKey(RegistryInventoryIdentity.Provider, RegistryInventoryProvider.Text(entry.KeyName),
-                        RegistryInventoryIdentity.Scope(view), RegistryInventoryIdentity.Architecture(view));
-                    apps.Add(new(key, update, about));
+                    string key = RegistryInventoryIdentity.ProductKey(RegistryInventoryProvider.Text(entry.KeyName));
+                    AiVersionDeclaredUrls? earlier = apps.GetValueOrDefault(key);
+                    apps[key] = new(key, earlier?.UpdateInfoUrl ?? update, earlier?.AboutUrl ?? about);
                 }
             }
             catch (UnauthorizedAccessException) { warnings.Add($"{view}:access-denied"); }
             catch (System.Security.SecurityException) { warnings.Add($"{view}:security-error"); }
             catch (IOException) { warnings.Add($"{view}:io-error"); }
         }
-        return new(apps, warnings);
+        return new([.. apps.Values], warnings);
     }
 
     /// <summary>Text values only: an address stored as any other registry type is ignored.</summary>

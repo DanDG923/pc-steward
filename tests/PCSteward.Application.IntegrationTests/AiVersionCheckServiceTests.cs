@@ -29,6 +29,7 @@ public sealed class AiVersionCheckServiceTests
             Row("current", "Current App", "Current Ltd", "3.0"),
             Row("nopub", "No Publisher", " ", " "),
             Row("", "No Key", "Nobody", "1.0"),
+            Row("framework", "Microsoft.UI.Xaml.2.7", "Microsoft", "7.2409.9001.0") with { Classification = "Framework" },
         ];
         UpdateIntelligenceItem[] items =
         [
@@ -37,11 +38,12 @@ public sealed class AiVersionCheckServiceTests
             new("current", UpdateIntelligenceStatus.Current, null, "Current"),
             new("nopub", UpdateIntelligenceStatus.Unmanaged, null, "No update source"),
             new("", UpdateIntelligenceStatus.Unmanaged, null, "No update source"),
+            new("framework", UpdateIntelligenceStatus.Unmanaged, null, "No update source"),
         ];
 
         IReadOnlyList<AiVersionCandidateApp> candidates = AiVersionCheckService.Candidates(rows, items);
 
-        CollectionAssert.AreEqual(ExpectedCandidates, candidates.Select(app => app.StableProductKey).ToArray(), "An app with any source candidate is never a candidate.");
+        CollectionAssert.AreEqual(ExpectedCandidates, candidates.Select(app => app.StableProductKey).ToArray(), "An app with any source candidate is never a candidate, and neither is a part of Windows.");
         Assert.AreEqual("Example Editor", candidates[0].DisplayName);
         Assert.IsNull(candidates[1].Publisher);
         Assert.IsNull(candidates[1].InstalledVersion);

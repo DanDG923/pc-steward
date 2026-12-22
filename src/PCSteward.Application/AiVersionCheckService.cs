@@ -123,7 +123,9 @@ public sealed class AiVersionCheckService
 
     /// <summary>
     /// FR-AIV-01: the apps a run may check, from the latest scan: only those both trusted sources left with no candidate at all
-    /// ("No update source"), each once, with its inventory name, publisher and version.
+    /// ("No update source"), each once, with its inventory name, publisher and version. Parts of Windows or of another app
+    /// (<see cref="InstalledAppsFilters.IsSystemComponent"/>, such as the Microsoft.UI.Xaml framework) are left out: they have
+    /// no page of their own, and Windows or the app they belong to updates them.
     /// </summary>
     public static IReadOnlyList<AiVersionCandidateApp> Candidates(IEnumerable<InventoryRow> rows, IEnumerable<UpdateIntelligenceItem> items)
     {
@@ -131,7 +133,7 @@ public sealed class AiVersionCheckService
         ArgumentNullException.ThrowIfNull(items);
         HashSet<string> eligible = new(items.Where(AiVersionLookupEligibility.IsEligible).Select(item => item.StableProductKey), StringComparer.Ordinal);
         return [.. rows
-            .Where(row => !string.IsNullOrWhiteSpace(row.StableProductKey) && eligible.Contains(row.StableProductKey))
+            .Where(row => !string.IsNullOrWhiteSpace(row.StableProductKey) && eligible.Contains(row.StableProductKey) && !InstalledAppsFilters.IsSystemComponent(row))
             .DistinctBy(row => row.StableProductKey, StringComparer.Ordinal)
             .Select(Candidate)];
     }
