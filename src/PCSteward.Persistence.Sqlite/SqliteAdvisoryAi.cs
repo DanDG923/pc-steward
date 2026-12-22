@@ -296,13 +296,16 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
         ArgumentNullException.ThrowIfNull(tariff);
         ArgumentNullException.ThrowIfNull(model);
         await using SqliteConnection connection = await OpenAiAsync(cancellationToken).ConfigureAwait(false);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
+        // A run recovers interrupted requests before its first reservation, so the answer is read after the same recovery: an abandoned
+        // reservation no longer counts, a claimed one still does. The transaction is never committed, so nothing here is kept.
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        _ = await RecoverInterruptedAsync(connection, transaction, nowUtc, cancellationToken).ConfigureAwait(false);
         AdvisoryAiLedgerSnapshot? snapshot = await SnapshotAsync(connection, transaction, AdvisoryAiPeriod.Of(nowUtc), nowUtc, cancellationToken).ConfigureAwait(false);
         if (snapshot is null) return AdvisoryAiReservationProblem.LedgerNeedsReview;
         AdvisoryAiSettings? stored = await ReadSettingsAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         return stored is not { Connected: true }
             ? AdvisoryAiReservationProblem.ApprovalOutdated
-            : AdvisoryAiReservationRule.Check(reservation, stored.Limits, snapshot with { RequestInFlight = false }, mode, tariff, model, nowUtc);
+            : AdvisoryAiReservationRule.Check(reservation, stored.Limits, snapshot, mode, tariff, model, nowUtc);
     }
 
     /// <summary>The commitments and ledger-wide gates, read inside the reservation's write transaction. Null when a row is invalid.</summary>
@@ -638,6 +641,15 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
     {
         await using SqliteConnection connection = await OpenAiAsync(cancellationToken).ConfigureAwait(false);
         await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        AdvisoryAiRecovery recovery = await RecoverInterruptedAsync(connection, transaction, nowUtc, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return recovery;
+    }
+
+    /// <summary>The recovery itself, inside the caller's write transaction. The caller commits it, or leaves it to roll back.</summary>
+    private static async Task<AdvisoryAiRecovery> RecoverInterruptedAsync(SqliteConnection connection, SqliteTransaction transaction, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
         int released = await AiExecuteAsync(connection, transaction,
             "UPDATE ai_requests SET state='NotSent',committed=0,reason='NotSent',finished_at=$now WHERE state='Reserved';", cancellationToken, ("$now", Utc(nowUtc))).ConfigureAwait(false);
         int uncertain = await AiExecuteAsync(connection, transaction,
@@ -661,7 +673,6 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
                 await SetReviewBlockAsync(connection, transaction, AdvisoryAiReviewCause.LedgerProblem, cancellationToken).ConfigureAwait(false);
             }
         }
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new(released, uncertain) { Compacted = compacted };
     }
 

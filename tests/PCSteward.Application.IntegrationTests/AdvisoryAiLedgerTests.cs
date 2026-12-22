@@ -441,6 +441,30 @@ public sealed class AdvisoryAiLedgerTests
     }
 
     [TestMethod]
+    [TestCategory("FR-AIV-08")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ACheckBeforeApprovalCountsAnInterruptedRequestAsARunsRecoveryWouldAndKeepsNoChange()
+    {
+        // A crash after reserving but before the claim: the run's recovery will release it, so it can't use up the $1 test allowance here.
+        await using Fixture fixture = await Fixture.CreateReadyAsync();
+        AdvisoryAiTariff tariff = await fixture.TariffAsync();
+        await fixture.ExecuteAsync($"""
+            INSERT INTO ai_requests(request_id,period,model_id,model_profile_version,tariff_version,settings_version,input_token_bound,max_output_tokens,reservation,committed,first_live_test,state,reason,above_reservation,reserved_at)
+            VALUES ('aaaaaaaa-0000-0000-0000-000000000002',{AdvisoryAiPeriod.Of(Now).Key},'synthetic-model-2026-01-01',1,1,0,10,10,990000,990000,1,'Reserved','None',0,'2026-11-13T09:00:00.0000000Z');
+            """);
+        Task<AdvisoryAiReservationProblem> CheckAsync() => fixture.Store.CheckReservationAsync(new(20_000), AdvisoryAiPaidRequestMode.FirstLiveTest, tariff, Model, Now.AddMinutes(1), CancellationToken.None);
+
+        Assert.AreEqual(AdvisoryAiReservationProblem.None, await CheckAsync());
+        Assert.AreEqual("Reserved", await fixture.ScalarAsync("SELECT state FROM ai_requests;"), "Checking releases nothing.");
+        Assert.AreEqual(990_000L, await fixture.ScalarAsync("SELECT committed FROM ai_requests;"));
+
+        // Once claimed it may have been charged, so it still counts after recovery.
+        await fixture.ExecuteAsync("UPDATE ai_requests SET state='DispatchClaimed';");
+        Assert.AreEqual(AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope, await CheckAsync());
+        Assert.AreEqual("DispatchClaimed", await fixture.ScalarAsync("SELECT state FROM ai_requests;"));
+    }
+
+    [TestMethod]
     [TestCategory("FR-BUD-03")]
     public async Task ANewMonthIsConfirmedBeforeUseAndEarlierUncertaintyStaysInItsOwnMonth()
     {

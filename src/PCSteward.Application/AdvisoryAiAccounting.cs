@@ -175,9 +175,9 @@ public interface IAdvisoryAiLedger
 
     /// <summary>
     /// Reads whether a request costing at most <paramref name="reservation"/> would be admitted now, by the same rule and records as
-    /// <see cref="ReserveAsync"/>, and writes nothing. Used to say why before the owner is asked to approve a run. It is never an
-    /// admission: every request is still reserved on its own. A request left unfinished by a crash isn't a refusal here, because a run
-    /// first calls <see cref="RecoverInterruptedAsync"/>; what it holds still counts.
+    /// <see cref="ReserveAsync"/>, and keeps no change. Used to say why before the owner is asked to approve a run. It is never an
+    /// admission: every request is still reserved on its own. A run first calls <see cref="RecoverInterruptedAsync"/>, so a request left
+    /// unfinished by a crash counts here as it would after that recovery: an unclaimed one holds nothing, a claimed one still counts.
     /// </summary>
     Task<AdvisoryAiReservationProblem> CheckReservationAsync(MicroUsd reservation, AdvisoryAiPaidRequestMode mode, AdvisoryAiTariff tariff, AdvisoryAiModelProfile model,
         DateTimeOffset nowUtc, CancellationToken cancellationToken);
