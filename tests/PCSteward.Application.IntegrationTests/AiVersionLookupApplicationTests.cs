@@ -261,23 +261,42 @@ public sealed class AiVersionLookupApplicationTests
             AdvisoryAiSettings settings = await capped.Store.GetSettingsAsync(CancellationToken.None);
             Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await capped.Store.SaveLimitsAsync(settings.Limits with { RequestCap = new(1) }, settings.SettingsVersion, CancellationToken.None));
             FakeKeys keys = new();
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await capped.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, capped.ApprovedFor(request), CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelReply.NotSent(AiVersionReason.AboveSpendingLimit), await capped.Client(keys, network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, capped.ApprovedFor(request), CancellationToken.None));
             Assert.AreEqual(0, keys.Reads, "A request over the owner's cap is refused before the key is read.");
         }
 
         await using (LedgerFixture disconnected = await LedgerFixture.CreateReadyAsync())
         {
             Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await disconnected.Store.SetConnectedAsync(false, Now, CancellationToken.None));
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await disconnected.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, disconnected.ApprovedFor(request), CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelReply.NotSent(AiVersionReason.ApprovalOutdated), await disconnected.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, disconnected.ApprovedFor(request), CancellationToken.None));
         }
 
         await using (LedgerFixture noKey = await LedgerFixture.CreateReadyAsync())
         {
-            Assert.AreEqual(AiVersionModelOutcome.NotSent, (await noKey.Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, noKey.ApprovedFor(request), CancellationToken.None)).Outcome);
+            Assert.AreEqual(AiVersionModelReply.NotSent(AiVersionReason.KeyNotRead), await noKey.Client(new FakeKeys(present: false), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, noKey.ApprovedFor(request), CancellationToken.None));
             AdvisoryAiSpendingSummary summary = await noKey.SummaryAsync();
             Assert.AreEqual(0, summary.Settled.Value + summary.Outstanding.Value, "With no key the reservation is released.");
         }
         Assert.IsEmpty(network.Requests);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-06")]
+    [TestCategory("FR-BUD-01")]
+    public void EveryRefusalOfTheSpendingLedgerHasAReasonThatNeverCountsAsAResult()
+    {
+        foreach (AdvisoryAiReservationProblem problem in Enum.GetValues<AdvisoryAiReservationProblem>())
+            Assert.IsTrue(AiVersionReasons.WasNotAsked(AiVersionReasons.For(problem)), problem.ToString());
+        Assert.AreEqual(AiVersionReason.TestAllowanceUsed, AiVersionReasons.For(AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope));
+        Assert.AreEqual(AiVersionReason.SpendingPaused, AiVersionReasons.For(AdvisoryAiReservationProblem.PriorUseUnknown));
+
+        AiVersionFinding Ready(string key, AiVersionReason reason) => AiVersionFinding.UnknownFor(key, reason, "1.0", Now) with { ModelId = Claude.ModelId };
+        AiVersionFinding noPage = AiVersionFinding.UnknownFor("none", AiVersionReason.NoSource, "1.0", Now);
+        Assert.AreEqual("Check finished. No page showed a newer version.", AiVersionCheckPresentation.RunSummary([noPage, Ready("a", AiVersionReason.ModelSaidUnknown)]));
+        Assert.AreEqual("Nothing was sent to Claude. " + AiVersionCheckPresentation.ReasonText(AiVersionReason.SpendingPaused),
+            AiVersionCheckPresentation.RunSummary([noPage, Ready("a", AiVersionReason.SpendingPaused), Ready("b", AiVersionReason.SpendingPaused)]));
+        StringAssert.StartsWith(AiVersionCheckPresentation.RunSummary([Ready("a", AiVersionReason.TestAllowanceUsed), Ready("b", AiVersionReason.ModelSaidUnknown)]),
+            "Check finished, but 1 of 2 apps never reached Claude. ");
     }
 
     [TestMethod]

@@ -49,6 +49,8 @@ public sealed class ClaudeHostTestScriptTests
         Assert.IsFalse(Regex.IsMatch(script, @"[^\x00-\x7F]"), "Windows PowerShell 5.1 reads a script without a BOM as ANSI");
         Assert.IsFalse(Regex.IsMatch(code, @"phase/4-beta|'main'|'push'|'merge'|'tag'|'release'|'-X'|signtool|Set-AuthenticodeSignature|Publish-PCSteward", RegexOptions.IgnoreCase), "it only starts the test build and downloads it");
         Assert.IsFalse(Regex.IsMatch(code, @"CredRead|CredEnumerate|cmdkey(\.exe)? /(add|generic|delete)|SecureString|ANTHROPIC_API_KEY|sk-ant|auth', 'token'|api\.anthropic\.com", RegexOptions.IgnoreCase), "it never handles a key or calls Anthropic");
+        Assert.IsFalse(Regex.IsMatch(code, @"Start-Process[^\n]*(https?:|Page|Uri)|explorer|Invoke-Item", RegexOptions.IgnoreCase), "it opens no web page (owner request 2026-12-22)");
+        Assert.IsFalse(Regex.IsMatch(code, @"Read-Host[^\n]*version", RegexOptions.IgnoreCase), "it asks the owner for no version");
         Assert.IsFalse(Regex.IsMatch(code, @"SendKeys|UIAutomation|SendInput|mouse_event", RegexOptions.IgnoreCase), "it never presses anything in the app");
         Assert.IsFalse(Regex.IsMatch(code, @"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s+(INTO|FROM|TABLE|INDEX|ai_)", RegexOptions.IgnoreCase), "it only reads, and only from a copy");
         StringAssert.Contains(script, "if ((Get-PCStewardFileSha256 $zip) -cne $expectedZip) { throw");
@@ -71,18 +73,21 @@ public sealed class ClaudeHostTestScriptTests
             await SeedAsync(database);
             byte[] before = await File.ReadAllBytesAsync(database);
 
-            string output = await RunAsync(["-RecordOnly", "-NoQuestions", "-DatabasePath", database, "-WorkRoot", Path.Combine(folder, "work")]);
+            string output = await RunAsync(["-RecordOnly", "-DatabasePath", database, "-WorkRoot", Path.Combine(folder, "work")]);
 
             string record = await File.ReadAllTextAsync(Directory.EnumerateFiles(Path.Combine(folder, "work"), "claude-test-results.md", SearchOption.AllDirectories).Single());
-            StringAssert.Contains(record, "- Hand-checked score: agree 0, disagree 0, unknown 0 (cannot tell 0, not checked by you 2, not asked 1)", output);
+            StringAssert.Contains(record, "- New version available: 1", output);
+            StringAssert.Contains(record, "- Up to date: 0");
+            StringAssert.Contains(record, "- Couldn't tell: 3");
+            StringAssert.Contains(record, "- Spending rules after the test: per request $0.2500, per month $200.0000, test used $0.1200 of $1.0000, earlier use NotEstablished, paused for review no");
             StringAssert.Contains(record, "- WinGet comparison: agree 1, disagree 1, unknown 1");
             StringAssert.Contains(record, "- Ran out of output: 2");
             StringAssert.Contains(record, "- Requests to Claude: 2 (Settled 1, Uncertain 1)");
             StringAssert.Contains(record, "- Cost as PC Steward counts it: $0.1200");
             StringAssert.Contains(record, "- Output tokens per request: lowest 812, average 812, highest 812");
-            StringAssert.Contains(record, "| Example \u00C9ditor | 1.4.2 |  | NewerVersionFound | 1.5.0 | Example / Editor 1.5.0 | 812 | not checked |");
-            StringAssert.Contains(record, "| viewer | 3.0 |  | Unknown (OutputLimitReached) |");
-            StringAssert.Contains(record, "| paused | 3.0 |  | Unknown (ModelNotAsked) |  |  |  | not asked |");
+            StringAssert.Contains(record, "| Example \u00C9ditor | 1.4.2 | 1.5.0 | Example / Editor 1.5.0 | 812 |");
+            StringAssert.Contains(record, "- 1, Claude ran out of output (OutputLimitReached): viewer");
+            StringAssert.Contains(record, "- 2, not sent to Claude: paid requests are paused (SpendingPaused): paused, paused-too");
             Assert.IsFalse(record.Contains("last-week", StringComparison.Ordinal), "only this test's results are recorded");
             Assert.IsLessThan(record.IndexOf("| agrees |", StringComparison.Ordinal), record.IndexOf("| differs |", StringComparison.Ordinal), "disagreements come first");
             CollectionAssert.AreEqual(before, await File.ReadAllBytesAsync(database), "PC Steward's own database isn't written to");
@@ -107,7 +112,8 @@ public sealed class ClaudeHostTestScriptTests
             editor with { StableProductKey = "last-week", CheckedAtUtc = now.AddDays(-7) },
             editor,
             AiVersionFinding.UnknownFor("viewer", AiVersionReason.OutputLimitReached, "3.0", now),
-            AiVersionFinding.UnknownFor("paused", AiVersionReason.ModelNotAsked, "3.0", now)], CancellationToken.None);
+            AiVersionFinding.UnknownFor("paused", AiVersionReason.SpendingPaused, "3.0", now),
+            AiVersionFinding.UnknownFor("paused-too", AiVersionReason.SpendingPaused, "3.0", now)], CancellationToken.None);
         AiVersionShadowResult agrees = new("agrees", "2.0", AiVersionShadowOutcome.Agrees, AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "2.0", "claude-opus-5-6", 512, now);
         await store.SaveShadowResultsAsync([
             agrees,

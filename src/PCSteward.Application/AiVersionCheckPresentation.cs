@@ -54,7 +54,12 @@ public static class AiVersionCheckPresentation
         AiVersionReason.NoVersionOnPage => "Its page shows no version number.",
         AiVersionReason.RequestNotBuilt => "Its page couldn't be cut down to a request within your limits.",
         AiVersionReason.OverRunCap => "Not checked: over this run's cap.",
-        AiVersionReason.ModelNotAsked => "Not sent.",
+        AiVersionReason.ModelNotAsked => "Not sent: the check stopped before this app.",
+        AiVersionReason.SpendingPaused => "Not sent: paid AI requests are paused. Settings says why.",
+        AiVersionReason.AboveSpendingLimit => "Not sent: it could cost more than one of your AI spending limits in Settings.",
+        AiVersionReason.TestAllowanceUsed => "Not sent: it could take the test over its $1 total.",
+        AiVersionReason.ApprovalOutdated => "Not sent: your AI connection, settings or prices changed after you approved it. Prepare the check again.",
+        AiVersionReason.KeyNotRead => "Not sent: PC Steward couldn't read a saved AI key. Check it in Settings.",
         AiVersionReason.ModelCallFailed => "Claude couldn't be reached, or the request failed.",
         AiVersionReason.ModelSaidUnknown => "Claude couldn't tell from the page.",
         AiVersionReason.AnswerMalformed => "Claude's answer didn't follow the rules, so it was ignored.",
@@ -116,6 +121,25 @@ public static class AiVersionCheckPresentation
         {
             Storage = toSend.Count != 0 && AdvisoryAiProviders.Find(preview.Model.Provider) is { } provider ? AdvisoryAiExplainText.Retention(provider) : null,
         };
+    }
+
+    /// <summary>
+    /// What a finished run says at the top of the section: the newer versions found and, when a request that was ready never left the
+    /// PC, how many and why, so "nothing found" is never said of an app that wasn't asked about.
+    /// </summary>
+    public static string RunSummary(IReadOnlyList<AiVersionFinding> findings)
+    {
+        ArgumentNullException.ThrowIfNull(findings);
+        int newer = findings.Count(finding => AiVersionCeRules.EffectOf(finding) == AiVersionCeEffect.ConfirmNewerAgeUnknown);
+        // Only a request that was ready carries its model.
+        AiVersionFinding[] ready = [.. findings.Where(finding => finding.ModelId is not null)];
+        AiVersionFinding[] unsent = [.. ready.Where(finding => AiVersionReasons.WasNotAsked(finding.Reason))];
+        string found = newer == 0 ? "No page showed a newer version." : $"{newer} {(newer == 1 ? "app's page shows" : "apps' pages show")} a newer version.";
+        if (unsent.Length == 0) return "Check finished. " + found;
+        string why = ReasonText(unsent.GroupBy(finding => finding.Reason).OrderByDescending(group => group.Count()).ThenBy(group => group.Key).First().Key);
+        return unsent.Length == ready.Length
+            ? $"Nothing was sent to Claude. {why}" + (newer == 0 ? string.Empty : " " + found)
+            : $"Check finished, but {unsent.Length} of {Count(ready.Length, "app", "apps")} never reached Claude. {why} {found}";
     }
 
     /// <summary>The results of a run, one row per app, newest finding each.</summary>

@@ -163,6 +163,41 @@ public enum AiVersionReason
 
     /// <summary>ADR-038 "First use": the model used its whole output limit, thinking included, before it finished answering.</summary>
     OutputLimitReached = 24,
+
+    /// <summary>Not sent: paid AI requests are paused (earlier use unknown, a review, the clock, a new month or a full record).</summary>
+    SpendingPaused = 25,
+
+    /// <summary>Not sent: the most it could cost is over one of the owner's spending limits.</summary>
+    AboveSpendingLimit = 26,
+
+    /// <summary>Not sent: it would take the first live test over its fixed total (ADR-029 D5).</summary>
+    TestAllowanceUsed = 27,
+
+    /// <summary>Not sent: the AI connection, settings or prices changed after the owner approved the preview.</summary>
+    ApprovalOutdated = 28,
+
+    /// <summary>Not sent: no saved key could be read.</summary>
+    KeyNotRead = 29,
+}
+
+/// <summary>What a reason says about whether the app was ever asked about.</summary>
+public static class AiVersionReasons
+{
+    /// <summary>True when the request was ready but never left the PC, so the result says nothing about the check itself.</summary>
+    public static bool WasNotAsked(AiVersionReason reason) => reason is AiVersionReason.ModelNotAsked or AiVersionReason.OverRunCap or AiVersionReason.SpendingPaused or
+        AiVersionReason.AboveSpendingLimit or AiVersionReason.TestAllowanceUsed or AiVersionReason.ApprovalOutdated or AiVersionReason.KeyNotRead;
+
+    /// <summary>The reason stored for a request the spending ledger refused.</summary>
+    public static AiVersionReason For(AdvisoryAiReservationProblem problem) => problem switch
+    {
+        AdvisoryAiReservationProblem.None or AdvisoryAiReservationProblem.PaidRequestsDisabledInThisBuild => AiVersionReason.ModelNotAsked,
+        AdvisoryAiReservationProblem.PaidRequestsDisabledBySettings or AdvisoryAiReservationProblem.AboveRequestCap or
+            AdvisoryAiReservationProblem.AboveMonthlyBudget or AdvisoryAiReservationProblem.AmountTooLarge => AiVersionReason.AboveSpendingLimit,
+        AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope => AiVersionReason.TestAllowanceUsed,
+        AdvisoryAiReservationProblem.ApprovalOutdated or AdvisoryAiReservationProblem.TariffNotCurrent or
+            AdvisoryAiReservationProblem.TariffInvalid => AiVersionReason.ApprovalOutdated,
+        _ => AiVersionReason.SpendingPaused,
+    };
 }
 
 /// <summary>How a finding's page version was read. Stored as its number.</summary>

@@ -174,6 +174,15 @@ public interface IAdvisoryAiLedger
         AdvisoryAiTariff tariff, AdvisoryAiModelProfile model, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Reads whether a request costing at most <paramref name="reservation"/> would be admitted now, by the same rule and records as
+    /// <see cref="ReserveAsync"/>, and keeps no change. Used to say why before the owner is asked to approve a run. It is never an
+    /// admission: every request is still reserved on its own. A run first calls <see cref="RecoverInterruptedAsync"/>, so a request left
+    /// unfinished by a crash counts here as it would after that recovery: an unclaimed one holds nothing, a claimed one still counts.
+    /// </summary>
+    Task<AdvisoryAiReservationProblem> CheckReservationAsync(MicroUsd reservation, AdvisoryAiPaidRequestMode mode, AdvisoryAiTariff tariff, AdvisoryAiModelProfile model,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Reserved → DispatchClaimed: the one durable claim to make the one network attempt. Made only while AI is connected and the stored
     /// settings, consent, key generation and newest prices still match <paramref name="binding"/>; otherwise
     /// <see cref="AdvisoryAiLedgerWrite.Outdated"/> and nothing is written.

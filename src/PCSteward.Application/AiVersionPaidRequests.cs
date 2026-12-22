@@ -68,16 +68,16 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(approved);
         AdvisoryAiModelProfile model = request.Model;
-        AiVersionModelReply notSent = AiVersionModelReply.Of(AiVersionModelOutcome.NotSent);
+        AiVersionModelReply notSent = AiVersionModelReply.NotSent(AiVersionReason.ModelNotAsked), outdated = AiVersionModelReply.NotSent(AiVersionReason.ApprovalOutdated);
         if (mode == AdvisoryAiPaidRequestMode.Disabled || cancellationToken.IsCancellationRequested) return notSent;
         if (model.Provider != transport.Provider || model.Provider != AdvisoryAiProviderId.Anthropic || !reviewedModels.Contains(model)) return notSent;
 
         AdvisoryAiSettings current = await settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false);
-        if (!current.Connected) return notSent;
+        if (!current.Connected) return outdated;
         AdvisoryAiTariff? tariff = await settings.GetLatestTariffAsync(model.ModelId, model.ServiceTier, cancellationToken).ConfigureAwait(false);
         // The request is sent only at the prices the owner approved in the run preview: a tariff confirmed since then is a new
         // version, and the request waits for a fresh preview rather than being silently repriced.
-        if (tariff is null || tariff != approved.Tariff) return notSent;
+        if (tariff is null || tariff != approved.Tariff) return outdated;
 
         MicroUsd reservation;
         try
@@ -86,21 +86,21 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         }
         catch (OverflowException)
         {
-            return notSent;
+            return AiVersionModelReply.NotSent(AiVersionReason.AboveSpendingLimit);
         }
-        if (reservation != approved.WorstCase) return notSent;
+        if (reservation != approved.WorstCase) return outdated;
 
         // T70-04, as for explanations: a clock that jumped forward stops paid requests for review before anything is reserved.
         if (clockWatch?.JumpedForward() == true)
         {
-            if (await ledger.FlagClockJumpAsync(CancellationToken.None).ConfigureAwait(false) != AdvisoryAiAccountingWrite.Done) return notSent;
+            if (await ledger.FlagClockJumpAsync(CancellationToken.None).ConfigureAwait(false) != AdvisoryAiAccountingWrite.Done) return AiVersionModelReply.NotSent(AiVersionReason.SpendingPaused);
             clockWatch.JumpRecorded();
         }
 
         AdvisoryAiReservationRequest reserve = new(Guid.NewGuid(), model.ModelId, model.ProfileVersion, current.BindingFor(tariff), request.InputTokenUpperBound,
             request.Limits.MaximumOutputTokens, reservation, mode == AdvisoryAiPaidRequestMode.FirstLiveTest, utcNow());
         AdvisoryAiReserveResult reserved = await ledger.ReserveAsync(reserve, current.Limits, mode, tariff, model, cancellationToken).ConfigureAwait(false);
-        if (!reserved.Reserved) return notSent;
+        if (!reserved.Reserved) return AiVersionModelReply.NotSent(reserved.StorageFailed ? AiVersionReason.SpendingPaused : AiVersionReasons.For(reserved.Problem));
 
         AdvisoryAiApiKey? key = null;
         try
@@ -113,7 +113,7 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         if (key is null)
         {
             await ledger.ReleaseUnclaimedAsync(reserve.RequestId, utcNow(), CancellationToken.None).ConfigureAwait(false);
-            return notSent;
+            return cancellationToken.IsCancellationRequested ? notSent : AiVersionModelReply.NotSent(AiVersionReason.KeyNotRead);
         }
 
         using (key)
@@ -125,7 +125,7 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
             {
                 // Fail closed: no claim, no send. The release only succeeds while the row is still Reserved.
                 await ledger.ReleaseUnclaimedAsync(reserve.RequestId, utcNow(), CancellationToken.None).ConfigureAwait(false);
-                return notSent;
+                return claim == AdvisoryAiLedgerWrite.Outdated ? outdated : notSent;
             }
 
             AdvisoryAiTransportResult sent;
