@@ -370,7 +370,7 @@ $state = $null
 if (Test-Path -LiteralPath $DatabasePath -PathType Leaf) { $state = Read-PCStewardAiState }
 Write-Host ''
 Write-Host "Claude Opus 5.6 test of $testBranch at $($commit.Substring(0, 7))." -ForegroundColor Cyan
-if ($run.Count -gt 0) { Write-Host "GitHub already has a build of it (run $($run[0].id), $($run[0].status))." } else { Write-Host 'GitHub has no build of it yet. Building takes about 20 minutes.' }
+if ($run.Count -gt 0) { Write-Host "GitHub already has a build of it (run $($run[0].id), $($run[0].status))." } else { Write-Host 'GitHub has no build of it yet. Building usually takes 5 to 10 minutes.' }
 $todo = @()
 if ($state) {
     if ($state.Version -lt $databaseVersion) { throw "PC Steward's database is version $($state.Version), and the test build uses $databaseVersion. Update your installed PC Steward to 0.1.22 and open it once, then run this again. Nothing was changed." }
