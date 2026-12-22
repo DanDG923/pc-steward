@@ -97,6 +97,7 @@
 
 - `AiVersionLookupTests.OnlyAppsWhoseLatestVersionCameFromWinGetAreInTheComparisonSample` and `AComparisonScoresWhatWasAskedAndLeavesOutWhatWasNot`: which apps are compared, and that an app never asked about isn't scored.
 - `AiVersionCheckServiceTests` (`FR-AIV-09`): the comparison's apps are never the check's own, WinGet's version is never in a request, only scores are saved, apps not compared yet come first, one run's worth of pages is fetched, and its words.
+- `ClaudeHostTestScriptTests` (`FR-AIV-09`): the host test script's copies of the app's numbers are the app's, it leaves the key, prices and approvals to the owner, and in Windows PowerShell 5.1 it records both samples from a real database without changing it.
 - `AiVersionLookupStoreTests` (`FR-AIV-09`): scores are kept apart from findings, newest per app, and an edited row can't turn a disagreement or an Unknown into an agreement.
 - `AiVersionLookupBoundaryTests`: a comparison runs only inside the exclusive data lease and saves no finding.
 

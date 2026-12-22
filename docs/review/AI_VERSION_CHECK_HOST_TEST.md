@@ -10,6 +10,22 @@
 - An Anthropic API key from your own Console organisation (the individual one with the $200 monthly credits, not enrolled in any programme). A new key named, for example, "PC Steward test" makes it easy to revoke afterwards.
 - About 30 minutes, plus the time to look up a handful of versions by hand.
 
+## One command
+
+`scripts/Start-PCStewardClaudeTest.ps1` does everything below except the parts that are yours. In Windows PowerShell 5.1 (not elevated), in your pc-steward folder, with gh signed in, paste:
+
+```powershell
+git fetch -q origin v3/ce-plus; git show origin/v3/ce-plus:scripts/Start-PCStewardClaudeTest.ps1 | Set-Content -Encoding Ascii $env:TEMP\claude-test.ps1; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\claude-test.ps1
+```
+
+It builds (or reuses a green build of the same commit), downloads and checks the test build, checks this PC is ready, copies PC Steward's database as it was, starts the test build and waits. When you close the app it reads the results, asks for your own version of each app (opening each page), scores both samples, writes the record, checks your key is gone and deletes the test build.
+
+**Yours, in the app:** paste the API key, confirm the prices, run the two checks (reading each preview before you send it), and Disconnect. The script never sees the key, confirms a price or approves a run.
+
+`-CheckOnly` only reports where things stand. If you closed the window too early, `-RecordOnly` writes the results of the last 24 hours again.
+
+The rest of this page is the same test by hand.
+
 ## 1. Build the Claude test build (GitHub, about 15 minutes)
 
 1. GitHub → **Actions** → **AI first live test build** → **Run workflow**.
@@ -31,9 +47,9 @@ It is framework-dependent: if Windows asks for the .NET 10 Desktop Runtime, inst
 ## 3. Choose the hand-checked sample
 
 1. **Cyber Essentials → Check apps with AI.** Note the coverage line: how many "No update source" apps have a page PC Steward may read. Write it down; it answers the outside review's question about coverage.
-2. Pick up to **8** of those apps. Worst case is about 11 cents each, and the $1 test envelope is shared with any earlier AI test on this PC, so 8 leaves room. Real costs settle lower and free the rest of the envelope, so a second small run may fit later.
+2. A check takes every app that has a page, up to 18 in one run; there is no way to pick some of them. Each one sets aside about 11 cents and settles at its real, lower cost before the next is sent. The $1 test envelope is shared with any earlier AI test on this PC and with step 5. Once it can't hold another worst case, the remaining apps end as not sent.
 3. For apps with no page, use **Save a page for an app…** with the maker's own download or release-notes page.
-4. **Before running**, look up each chosen app's latest stable version by hand on the maker's site and write it down. If you can't tell, write "can't tell": those apps are counted apart, not scored.
+4. **Before reading the results**, look up each app's latest stable version by hand on the maker's site and write it down. If you can't tell, write "can't tell": those apps are counted apart, not scored.
 
 ## 4. Run it
 
