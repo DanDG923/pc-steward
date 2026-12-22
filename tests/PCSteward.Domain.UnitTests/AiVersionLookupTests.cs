@@ -420,13 +420,15 @@ public sealed class AiVersionLookupTests
         Assert.IsLessThan(100_000, worst.Value, "One Claude Opus 5.6 lookup's worst case stays under 10 cents.");
 
         AiVersionRunPlan plan = AiVersionRunPlan.Create(Enumerable.Repeat(one, 5), ClaudeTariff, AiVersionRunSettings.Defaults with { RunCap = new(worst.Value * 3) });
-        Assert.HasCount(3, plan.Included);
-        Assert.HasCount(2, plan.LeftOutOverCap);
+        // The cap is a running one: every app is planned, the run's worst case is the cap, and RunAsync stops once a request could pass it.
+        Assert.HasCount(5, plan.Included);
         Assert.AreEqual(worst.Value * 3, plan.WorstCase.Value);
-        Assert.IsLessThanOrEqualTo(plan.Cap, plan.WorstCase);
+        Assert.IsTrue(plan.StaysUnderCap(new(worst.Value * 2), worst));
+        Assert.IsFalse(plan.StaysUnderCap(new(worst.Value * 2 + 1), worst));
 
         AiVersionRunPlan capped = AiVersionRunPlan.Create(Enumerable.Repeat(one, 5), ClaudeTariff, AiVersionRunSettings.Defaults with { MaximumApps = 2 });
         Assert.HasCount(2, capped.Included);
+        Assert.HasCount(3, capped.LeftOutOverCap);
         Assert.HasCount(0, AiVersionRunPlan.Create(Enumerable.Repeat(one, 2), ClaudeTariff, AiVersionRunSettings.Defaults with { RunCap = MicroUsd.Zero }).Included);
     }
 

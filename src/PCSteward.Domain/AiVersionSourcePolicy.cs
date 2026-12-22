@@ -16,6 +16,12 @@ public enum AiVersionSourceOrigin
 
     /// <summary>The app's own <c>URLInfoAbout</c> uninstall value, written by its installer.</summary>
     AppInfoAboutUrl = 3,
+
+    /// <summary>
+    /// FR-AIV-12 (ADR-038 revision 5): a page Claude's own web search returned. It is evidence only: PC Steward never opens it, and it
+    /// is never a candidate for <see cref="AiVersionSourcePolicy.Choose"/>.
+    /// </summary>
+    WebSearch = 4,
 }
 
 /// <summary>One candidate source URL for an app and where it came from. The URL is unchecked until <see cref="AiVersionSourcePolicy"/> admits it.</summary>

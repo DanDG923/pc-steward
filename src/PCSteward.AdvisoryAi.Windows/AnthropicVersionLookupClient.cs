@@ -15,7 +15,7 @@ namespace PCSteward.AdvisoryAi.Windows;
 /// <item>Nothing is sent while paid requests are disabled, which they are in every build but the AI test builds.</item>
 /// <item>Only a reviewed Anthropic model's request is sent.</item>
 /// <item>Headers are the closed profile: <c>Authorization: Bearer</c>, <c>anthropic-version</c>, content type, accept and a fixed user agent.</item>
-/// <item>No redirect is followed, no retry is made, the system proxy and TLS validation apply, 10 seconds to connect, 45 overall.</item>
+/// <item>No redirect is followed, no retry is made, the system proxy and TLS validation apply, 10 seconds to connect, 45 overall (5 minutes for a web-search request, FR-AIV-12).</item>
 /// <item>The response is read up to the admitted size and returned as bytes; the ledgered client reads it strictly and settles.</item>
 /// </list>
 /// </summary>
@@ -25,18 +25,21 @@ public sealed class AnthropicVersionLookupClient : IAiVersionTransport
     private readonly IReadOnlyList<AdvisoryAiModelProfile> reviewed;
     private readonly Func<HttpMessageHandler> createHandler;
     private readonly TimeSpan deadline;
+    private readonly TimeSpan searchDeadline;
 
     public AnthropicVersionLookupClient(AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed)
-        : this(mode, reviewed, CreateNetworkHandler, AdvisoryAiResourcePolicy.OverallDeadline)
+        : this(mode, reviewed, CreateNetworkHandler, AdvisoryAiResourcePolicy.OverallDeadline, AiVersionSearchTerms.Deadline)
     {
     }
 
-    internal AnthropicVersionLookupClient(AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed, Func<HttpMessageHandler> createHandler, TimeSpan deadline)
+    internal AnthropicVersionLookupClient(AdvisoryAiPaidRequestMode mode, IReadOnlyList<AdvisoryAiModelProfile> reviewed, Func<HttpMessageHandler> createHandler, TimeSpan deadline,
+        TimeSpan? searchDeadline = null)
     {
         this.mode = mode;
         this.reviewed = reviewed ?? throw new ArgumentNullException(nameof(reviewed));
         this.createHandler = createHandler ?? throw new ArgumentNullException(nameof(createHandler));
         this.deadline = deadline;
+        this.searchDeadline = searchDeadline ?? deadline;
     }
 
     public AdvisoryAiProviderId Provider => AdvisoryAiProviderId.Anthropic;
@@ -51,7 +54,7 @@ public sealed class AnthropicVersionLookupClient : IAiVersionTransport
 
         long admitted = AiVersionLedgeredModelClient.AdmittedResponseBytes(request);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(deadline);
+        timeout.CancelAfter(request.IsSearch ? searchDeadline : deadline);
         using HttpClient http = new(createHandler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = admitted + 1 };
         AdvisoryAiProvider provider = AdvisoryAiProviders.Anthropic;
         byte[] body = request.Body.ToArray();

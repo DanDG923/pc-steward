@@ -7,8 +7,8 @@ public enum AiVersionCeEffect
     None = 0,
 
     /// <summary>
-    /// The page shows the installed version. Still Confirm, never a pass: the page was chosen by the app's own installer (or saved by
-    /// the owner), so a match is weak evidence. The report says what the match was against.
+    /// The page shows the installed version. Still Confirm, never a pass: the page was saved by the owner or found by Claude's web
+    /// search (which PC Steward can't check), so a match is weak evidence. The report says what the match was against.
     /// </summary>
     ConfirmMatchesDeclaredPage = 1,
 
@@ -59,16 +59,26 @@ public static class AiVersionCeRules
 
     /// <summary>
     /// The evidence-report line for a finding with an effect, or null. A match names who chose the page: "a page the app itself
-    /// declared" for the installer's own URLs, "the page you saved" for the owner's.
+    /// declared" for the installer's own URLs, "the page you saved" for the owner's, "a page AI found by web search" for Claude's.
     /// </summary>
     public static string? ReportLine(string appName, AiVersionFinding finding)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appName);
         ArgumentNullException.ThrowIfNull(finding);
         string host = finding.FinalUrl?.Host ?? finding.RequestedUrl?.Host ?? "the page";
-        string read = finding.ReadBy == AiVersionReadMethod.ReleaseFeed ? "read from its release feed" : "read by AI from a quote on the page";
+        string read = finding.ReadBy switch
+        {
+            AiVersionReadMethod.ReleaseFeed => "read from its release feed",
+            AiVersionReadMethod.WebSearch => "quoted by AI, not checked by PC Steward",
+            _ => "read by AI from a quote on the page",
+        };
         string day = finding.FetchedAtUtc is { } at ? at.UtcDateTime.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture) : "an unknown date";
-        string page = finding.SourceOrigin == AiVersionSourceOrigin.OwnerSaved ? "the page you saved" : "a page the app itself declared";
+        string page = finding.SourceOrigin switch
+        {
+            AiVersionSourceOrigin.OwnerSaved => "the page you saved",
+            AiVersionSourceOrigin.WebSearch => "a page AI found by web search",
+            _ => "a page the app itself declared",
+        };
         return EffectOf(finding) switch
         {
             AiVersionCeEffect.ConfirmMatchesDeclaredPage =>

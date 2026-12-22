@@ -488,6 +488,8 @@ public sealed class AdvisoryAiSetupTests
             Snapshot(new(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, null, false), Now, AdvisoryAiPaidRequestMode.FirstLiveTest), false, Invariant, TimeZoneInfo.Utc);
         Assert.AreEqual("First live test only", test.AvailabilityTitle);
         Assert.AreEqual("$0.30 of $1.00", test.Spending.Single(fact => fact.Label == "First live test").Value);
+        AdvisoryAiAvailability claude = AdvisoryAiAvailability.Evaluate([AiVersionLookupModels.ClaudeOpus56Candidate], AdvisoryAiPaidRequestMode.FirstLiveTest);
+        Assert.AreEqual(new MicroUsd(10_000_000), claude.TestEnvelope, "ADR-029 D5 as amended for the Claude test.");
 
         AdvisoryAiSettingsPresentation off = AdvisoryAiSettingsPresenter.Present(
             Snapshot(new(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, null, false), Now) with { Settings = AdvisoryAiSettings.Initial with { Limits = AdvisoryAiLimits.Defaults with { MonthlyBudget = MicroUsd.Zero } } },

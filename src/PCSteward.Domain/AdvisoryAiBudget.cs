@@ -51,6 +51,35 @@ public static class AdvisoryAiCost
 {
     public const long TokensPerRateUnit = 1_000_000;
 
+    /// <summary>
+    /// FR-AIV-12: Anthropic's fee per web search, $10 per 1,000 (platform.claude.com, read 2026-12-22). A constant, shown in the run
+    /// preview, because the owner's confirmed rate card holds token prices only. Failed searches aren't billed.
+    /// </summary>
+    public static MicroUsd WebSearchFee { get; } = new(10_000);
+
+    public static MicroUsd SearchFees(long searches)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(searches);
+        return new(checked(searches * WebSearchFee.Value));
+    }
+
+    /// <summary>
+    /// FR-AIV-12: what <paramref name="extra"/> adds to <see cref="Actual"/>, which already prices every input token at its base rate:
+    /// each search's fee, a quarter of the input rate for each token written to the 5-minute cache and the whole rate again for the
+    /// 1-hour cache (Anthropic charges 1.25 and 2 times the input rate for them).
+    /// </summary>
+    public static MicroUsd ExtraCharge(AdvisoryAiExtraUse extra, AdvisoryAiTariff tariff)
+    {
+        ArgumentNullException.ThrowIfNull(extra);
+        ArgumentNullException.ThrowIfNull(tariff);
+        ArgumentOutOfRangeException.ThrowIfNegative(extra.CacheWriteTokens);
+        ArgumentOutOfRangeException.ThrowIfNegative(extra.LongCacheWriteTokens);
+        ArgumentOutOfRangeException.ThrowIfNegative(tariff.InputPerMillion.Value);
+        Int128 quarters = checked(((Int128)extra.CacheWriteTokens + ((Int128)extra.LongCacheWriteTokens * 4)) * tariff.InputPerMillion.Value);
+        const long unit = 4 * TokensPerRateUnit;
+        return MicroUsd.Add(SearchFees(extra.WebSearches), new(checked((long)((quarters + (unit - 1)) / unit))));
+    }
+
     public static MicroUsd Charge(long tokens, MicroUsd ratePerMillion)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tokens);
@@ -91,6 +120,15 @@ public static class AdvisoryAiCost
         MicroUsd inputCharge = new(checked((long)((input + (TokensPerRateUnit - 1)) / TokensPerRateUnit)));
         return MicroUsd.Add(inputCharge, Charge(usage.OutputTokens, tariff.OutputPerMillion));
     }
+}
+
+/// <summary>
+/// FR-AIV-12: what one web-search reply used that costs more than its tokens' base price: the searches billed, and the input tokens
+/// the provider wrote to its 5-minute and 1-hour caches (already counted once in <see cref="AdvisoryAiUsage.InputTokens"/>).
+/// </summary>
+public sealed record AdvisoryAiExtraUse(long WebSearches, long CacheWriteTokens, long LongCacheWriteTokens)
+{
+    public static AdvisoryAiExtraUse None { get; } = new(0, 0, 0);
 }
 
 /// <summary>
@@ -216,13 +254,24 @@ public enum AdvisoryAiReservationProblem
 /// <summary>
 /// FR-BUD-01/02 (ADR-029 "Reservation arithmetic"): the admission rule run inside the ledger's serialized write transaction:
 /// <c>R ≤ request cap</c>, <c>settled + outstanding + R ≤ monthly budget</c>, and in first-live-test mode
-/// <c>test settled + test outstanding + R ≤ $1</c> across months, restarts and attempts. Exactly at a cap is allowed; one micro-dollar
+/// <c>test settled + test outstanding + R ≤ the test's envelope</c> across months, restarts and attempts. Exactly at a cap is allowed; one micro-dollar
 /// over is not.
 /// </summary>
 public static class AdvisoryAiReservationRule
 {
     /// <summary>ADR-029 D5: the separate cumulative envelope for the first live test. Not an editable setting.</summary>
     public static MicroUsd FirstLiveTestEnvelope { get; } = new(1_000_000);
+
+    /// <summary>
+    /// ADR-029 D5 as amended with ADR-038 revision 5: the Claude test's envelope. One full check of about 40 apps with web search is
+    /// expected to cost $4 to $8, which $1 can't measure. Not an editable setting; it exists only in the Claude AI test build, because
+    /// no other build has a reviewed Anthropic model.
+    /// </summary>
+    public static MicroUsd ClaudeFirstLiveTestEnvelope { get; } = new(10_000_000);
+
+    /// <summary>The test envelope for a provider's requests. Everything the test ever spent counts against it, whichever provider it went to.</summary>
+    public static MicroUsd TestEnvelopeFor(AdvisoryAiProviderId provider) =>
+        provider == AdvisoryAiProviderId.Anthropic ? ClaudeFirstLiveTestEnvelope : FirstLiveTestEnvelope;
 
     public static AdvisoryAiReservationProblem Check(MicroUsd reservation, AdvisoryAiLimits limits, AdvisoryAiLedgerSnapshot commitments,
         AdvisoryAiPaidRequestMode mode, AdvisoryAiTariff tariff, AdvisoryAiModelProfile model, DateTimeOffset nowUtc)
@@ -259,7 +308,7 @@ public static class AdvisoryAiReservationRule
             if (mode == AdvisoryAiPaidRequestMode.FirstLiveTest)
             {
                 MicroUsd test = MicroUsd.Add(MicroUsd.Add(commitments.TestSettled, commitments.TestOutstanding), reservation);
-                if (test > FirstLiveTestEnvelope) return AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope;
+                if (test > TestEnvelopeFor(model.Provider)) return AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope;
             }
         }
         catch (OverflowException)
@@ -286,7 +335,7 @@ public static class AdvisoryAiReservationRule
         AdvisoryAiReservationProblem.TariffInvalid => "The confirmed prices are incomplete or for another model.",
         AdvisoryAiReservationProblem.AboveRequestCap => "The most this request could cost is more than your limit per request.",
         AdvisoryAiReservationProblem.AboveMonthlyBudget => "The most this request could cost, added to this month's spending and reservations, is more than your monthly budget.",
-        AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope => "This would take the first live test over its $1 total.",
+        AdvisoryAiReservationProblem.AboveFirstLiveTestEnvelope => "This would take the first live test over its fixed total.",
         AdvisoryAiReservationProblem.AmountTooLarge => "The amount is too large to record.",
         _ => "This request can't be reserved."
     };
@@ -419,6 +468,9 @@ public sealed record AdvisoryAiSettlement(
     /// <summary>First live test: why <see cref="NeedsReview"/> is set, as <see cref="AdvisoryAiSettlementRule"/> decided it.</summary>
     public AdvisoryAiReviewCause ReviewCause { get; init; }
 
+    /// <summary>FR-AIV-12: for a settled request, what its charge covers beyond its tokens. The ledger keeps it to check the charge again.</summary>
+    public AdvisoryAiExtraUse Extra { get; init; } = AdvisoryAiExtraUse.None;
+
     /// <summary>The causes recorded with the pause: none when no review is needed; a review with no stated cause counts as a charge above the reservation.</summary>
     public AdvisoryAiReviewCause ReviewCauses => !NeedsReview ? AdvisoryAiReviewCause.None
         : ReviewCause == AdvisoryAiReviewCause.None ? AdvisoryAiReviewCause.ChargeAboveReservation : ReviewCause & AdvisoryAiReviewCause.All;
@@ -444,14 +496,15 @@ public static class AdvisoryAiSettlementRule
         if (outcome != AdvisoryAiDispatchOutcome.ResponseReceived) return Uncertain(reservation, ReasonFor(outcome));
         if (response is null) return Uncertain(reservation, AdvisoryAiUncertainReason.MalformedResponse);
 
-        MicroUsd? reported = ReportedCost(response.Usage, tariff, out bool tooLargeToRecord);
+        MicroUsd? reported = ReportedCost(response.Usage, response.Extra, tariff, out bool tooLargeToRecord);
         // Usage whose cost does not even fit the ledger is far above any reservation: keep the reservation and stop for review.
         if (tooLargeToRecord)
             return new(AdvisoryAiRequestState.Uncertain, reservation, AdvisoryAiUncertainReason.UsageMissingOrUnreliable, true) { ReviewCause = Untrusted(response) | AdvisoryAiReviewCause.ChargeAboveReservation };
         if (response.UsageReliable && response.Status != AdvisoryAiAnswerStatus.Malformed && reported is MicroUsd actual)
             return new(AdvisoryAiRequestState.Settled, actual, AdvisoryAiUncertainReason.None, actual > reservation || response.UsageAboveApprovedBounds)
             {
-                ReviewCause = Untrusted(response) | (actual > reservation ? AdvisoryAiReviewCause.ChargeAboveReservation : AdvisoryAiReviewCause.None)
+                ReviewCause = Untrusted(response) | (actual > reservation ? AdvisoryAiReviewCause.ChargeAboveReservation : AdvisoryAiReviewCause.None),
+                Extra = response.Extra
             };
 
         AdvisoryAiUncertainReason reason = response.Status == AdvisoryAiAnswerStatus.Malformed
@@ -489,14 +542,14 @@ public static class AdvisoryAiSettlementRule
     private static AdvisoryAiSettlement Uncertain(MicroUsd reservation, AdvisoryAiUncertainReason reason) =>
         new(AdvisoryAiRequestState.Uncertain, reservation, reason, false);
 
-    private static MicroUsd? ReportedCost(AdvisoryAiUsage? usage, AdvisoryAiTariff tariff, out bool tooLargeToRecord)
+    private static MicroUsd? ReportedCost(AdvisoryAiUsage? usage, AdvisoryAiExtraUse extra, AdvisoryAiTariff tariff, out bool tooLargeToRecord)
     {
         tooLargeToRecord = false;
         if (usage is null || usage.InputTokens < 0 || usage.CachedInputTokens < 0 || usage.OutputTokens < 0 || usage.CachedInputTokens > usage.InputTokens)
             return null;
         try
         {
-            return AdvisoryAiCost.Actual(usage, tariff);
+            return MicroUsd.Add(AdvisoryAiCost.Actual(usage, tariff), AdvisoryAiCost.ExtraCharge(extra, tariff));
         }
         catch (OverflowException)
         {

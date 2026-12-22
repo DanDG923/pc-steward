@@ -15,7 +15,7 @@ namespace PCSteward.Persistence.Sqlite;
 /// </summary>
 public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisoryAiLedger, IAdvisoryAiExplanationStore
 {
-    internal static readonly string[] AdvisoryAiTables = ["ai_explanations", "ai_compacted_requests", "ai_monthly_totals", "ai_requests", "ai_tariffs", "ai_accounting_state", "ai_settings"];
+    internal static readonly string[] AdvisoryAiTables = ["ai_explanations", "ai_request_extras", "ai_compacted_requests", "ai_monthly_totals", "ai_requests", "ai_tariffs", "ai_accounting_state", "ai_settings"];
 
     private static async Task CreateAdvisoryAiSchemaAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken cancellationToken)
     {
@@ -143,7 +143,7 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
 
     private static async Task ValidateAdvisoryAiSchemaAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken cancellationToken) =>
         await ExecuteAsync(connection, "SELECT connected FROM ai_settings LIMIT 0; SELECT continuity, review_causes FROM ai_accounting_state LIMIT 0; SELECT version FROM ai_tariffs LIMIT 0; SELECT state, committed FROM ai_requests LIMIT 0; SELECT answer FROM ai_explanations LIMIT 0; " +
-            "SELECT settled, test_settled FROM ai_monthly_totals LIMIT 0; SELECT provider_response_id, committed, first_live_test, total_tokens FROM ai_compacted_requests LIMIT 0;",
+            "SELECT settled, test_settled FROM ai_monthly_totals LIMIT 0; SELECT provider_response_id, committed, first_live_test, total_tokens FROM ai_compacted_requests LIMIT 0; SELECT web_searches FROM ai_request_extras LIMIT 0;",
             cancellationToken, transaction).ConfigureAwait(false);
 
     // ---- Settings and tariffs -------------------------------------------------------------------------------------------------
@@ -319,8 +319,9 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
         await using (SqliteCommand command = AiCommand(connection, transaction, """
             SELECT r.period,r.state,r.committed,r.first_live_test,r.reservation,r.above_reservation,
                 (r.input_tokens IS NOT NULL)+(r.cached_input_tokens IS NOT NULL)+(r.output_tokens IS NOT NULL)+(r.reasoning_tokens IS NOT NULL)+(r.total_tokens IS NOT NULL),
-                r.input_tokens,r.cached_input_tokens,r.output_tokens,r.reasoning_tokens,r.total_tokens,t.input_rate,t.cached_input_rate,t.output_rate
-            FROM ai_requests r LEFT JOIN ai_tariffs t ON t.version=r.tariff_version;
+                r.input_tokens,r.cached_input_tokens,r.output_tokens,r.reasoning_tokens,r.total_tokens,t.input_rate,t.cached_input_rate,t.output_rate,
+                COALESCE(x.web_searches,0),COALESCE(x.cache_write_tokens,0),COALESCE(x.long_cache_write_tokens,0)
+            FROM ai_requests r LEFT JOIN ai_tariffs t ON t.version=r.tariff_version LEFT JOIN ai_request_extras x ON x.request_id=r.request_id;
             """))
         await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -357,8 +358,8 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
         long compacted = 0;
         await using (SqliteCommand command = AiCommand(connection, transaction, """
             SELECT c.period,c.committed,c.first_live_test,0,0,0,0,c.input_tokens,c.cached_input_tokens,c.output_tokens,c.reasoning_tokens,c.total_tokens,
-                t.input_rate,t.cached_input_rate,t.output_rate
-            FROM ai_compacted_requests c LEFT JOIN ai_tariffs t ON t.version=c.tariff_version;
+                t.input_rate,t.cached_input_rate,t.output_rate,COALESCE(x.web_searches,0),COALESCE(x.cache_write_tokens,0),COALESCE(x.long_cache_write_tokens,0)
+            FROM ai_compacted_requests c LEFT JOIN ai_tariffs t ON t.version=c.tariff_version LEFT JOIN ai_request_extras x ON x.request_id=c.request_id;
             """))
         await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -491,18 +492,20 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
 
     /// <summary>
     /// T70-01: a settled charge is exactly the cost of its recorded usage at the request's own frozen prices, so a settled row can't be
-    /// lowered on its own either. Columns 7–11 are the usage and 12–14 the tariff's rates (for detailed and compacted rows alike).
+    /// lowered on its own either. Columns 7–11 are the usage, 12–14 the tariff's rates and
+    /// 15–17 what a web-search request used beyond its tokens (for detailed and compacted rows alike).
     /// </summary>
     private static bool SettledChargeMatchesUsage(SqliteDataReader reader, long committed)
     {
-        long[] values = new long[8];
+        long[] values = new long[11];
         for (int index = 0; index < values.Length; index++)
             if (!TryLong(reader, 7 + index, out values[index]) || values[index] < 0) return false;
         if (values[1] > values[0] || values[3] > values[2] || values[4] != values[0] + values[2]) return false;
         try
         {
             AdvisoryAiTariff rates = new(1, "ledger-check", "ledger-check", new(values[5]), new(values[6]), new(values[7]), DateTimeOffset.UnixEpoch);
-            return AdvisoryAiCost.Actual(new(values[0], values[1], values[2], values[3], values[4]), rates).Value == committed;
+            return MicroUsd.Add(AdvisoryAiCost.Actual(new(values[0], values[1], values[2], values[3], values[4]), rates),
+                AdvisoryAiCost.ExtraCharge(new(values[8], values[9], values[10]), rates)).Value == committed;
         }
         catch (Exception exception) when (exception is OverflowException or ArgumentException)
         {
@@ -600,7 +603,7 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
                 // flag and every token count must match too; anything else is conflicting evidence and stops paid requests for review.
                 if (row.Value.State == settlement.State && row.Value.Committed == settlement.Committed.Value && string.Equals(row.Value.ResponseId, responseId, StringComparison.Ordinal) &&
                     string.Equals(row.Value.Reason, settlement.Reason.ToString(), StringComparison.Ordinal) && row.Value.AboveReservation == settlement.AboveReservation &&
-                    row.Value.UsageReadable && row.Value.Usage == counts)
+                    row.Value.UsageReadable && row.Value.Usage == counts && row.Value.Extra == settlement.Extra)
                     return AdvisoryAiLedgerWrite.AlreadyDone;
                 await SetReviewBlockAsync(connection, transaction, AdvisoryAiReviewCause.ConflictingResult, cancellationToken).ConfigureAwait(false);
                 return AdvisoryAiLedgerWrite.Conflict;
@@ -632,6 +635,11 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
                 """, cancellationToken, ("$state", applied.State.ToString()), ("$committed", applied.Committed.Value), ("$reason", applied.Reason.ToString()),
                 ("$above", applied.AboveReservation ? 1 : 0), ("$now", Utc(nowUtc)), ("$response", responseId), ("$in", counts?.InputTokens), ("$cached", counts?.CachedInputTokens),
                 ("$out", counts?.OutputTokens), ("$reasoning", counts?.ReasoningTokens), ("$total", counts?.TotalTokens), ("$id", Id(requestId))).ConfigureAwait(false);
+            // In the same transaction as the charge it explains; an ordinary request writes no row.
+            if (applied.State == AdvisoryAiRequestState.Settled && applied.Extra != AdvisoryAiExtraUse.None)
+                await AiExecuteAsync(connection, transaction, "INSERT INTO ai_request_extras(request_id,web_searches,cache_write_tokens,long_cache_write_tokens) VALUES ($id,$searches,$short,$long);",
+                    cancellationToken, ("$id", Id(requestId)), ("$searches", applied.Extra.WebSearches), ("$short", applied.Extra.CacheWriteTokens),
+                    ("$long", applied.Extra.LongCacheWriteTokens)).ConfigureAwait(false);
             if (applied.NeedsReview) await SetReviewBlockAsync(connection, transaction, applied.ReviewCauses, cancellationToken).ConfigureAwait(false);
             return result;
         }, AdvisoryAiLedgerWrite.StorageFailed, cancellationToken).ConfigureAwait(false);
@@ -801,13 +809,14 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
     }
 
     private readonly record struct SettlementRow(AdvisoryAiRequestState State, long Committed, string? ResponseId, string? Reason, bool AboveReservation,
-        AdvisoryAiUsage? Usage, bool UsageReadable);
+        AdvisoryAiUsage? Usage, bool UsageReadable, AdvisoryAiExtraUse? Extra);
 
     private static async Task<SettlementRow?> SettlementRowAsync(SqliteConnection connection, SqliteTransaction transaction, Guid requestId, CancellationToken cancellationToken)
     {
         await using SqliteCommand command = AiCommand(connection, transaction, """
-            SELECT state,committed,provider_response_id,reason,above_reservation,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,total_tokens
-            FROM ai_requests WHERE request_id=$id;
+            SELECT r.state,r.committed,r.provider_response_id,r.reason,r.above_reservation,r.input_tokens,r.cached_input_tokens,r.output_tokens,r.reasoning_tokens,r.total_tokens,
+                COALESCE(x.web_searches,0),COALESCE(x.cache_write_tokens,0),COALESCE(x.long_cache_write_tokens,0)
+            FROM ai_requests r LEFT JOIN ai_request_extras x ON x.request_id=r.request_id WHERE r.request_id=$id;
             """, ("$id", Id(requestId)));
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || !TryName(reader.GetValue(0), out AdvisoryAiRequestState state) || !TryLong(reader, 1, out long committed))
@@ -825,7 +834,8 @@ public sealed partial class SqliteDatabase : IAdvisoryAiSettingsStore, IAdvisory
         }
         readable &= present is 0 or 5;
         AdvisoryAiUsage? usage = readable && present == 5 ? new(values[0], values[1], values[2], values[3], values[4]) : null;
-        return new SettlementRow(state, committed, reader.IsDBNull(2) ? null : reader.GetValue(2) as string, reader.GetValue(3) as string, above, usage, readable);
+        return new SettlementRow(state, committed, reader.IsDBNull(2) ? null : reader.GetValue(2) as string, reader.GetValue(3) as string, above, usage, readable,
+            TryLong(reader, 10, out long searches) && TryLong(reader, 11, out long shortWrite) && TryLong(reader, 12, out long longWrite) ? new(searches, shortWrite, longWrite) : null);
     }
 
     private static async Task<bool> ResponseIdUsedAsync(SqliteConnection connection, SqliteTransaction transaction, string responseId, CancellationToken cancellationToken)

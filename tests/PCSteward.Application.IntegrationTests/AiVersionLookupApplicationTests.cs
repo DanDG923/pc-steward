@@ -5,6 +5,9 @@ using PCSteward.AdvisoryAi.Windows;
 using PCSteward.Domain;
 using PCSteward.Persistence.Sqlite;
 
+// Expected values are written inline beside each assertion for readability; the tests run once each.
+#pragma warning disable CA1861
+
 namespace PCSteward.Application.IntegrationTests;
 
 /// <summary>
@@ -18,7 +21,7 @@ public sealed class AiVersionLookupApplicationTests
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 21, 0, 0, TimeSpan.Zero);
     private static readonly AdvisoryAiModelProfile Claude = AiVersionLookupModels.ClaudeOpus56Candidate;
     private static readonly AdvisoryAiTariff Tariff = new(1, "claude-opus-5-6", "standard", new(4_000_000), new(400_000), new(20_000_000), Now);
-    private static readonly string[] ExpectedNotSent = ["Blank Tool: Its page shows no version number.", "No Page App: The app names no web page, and you haven't saved one."];
+    private static readonly string[] ExpectedNotSent = ["Blank Tool: Its page shows no version number.", "Unversioned Tool: Windows doesn't record which version is installed."];
     private static readonly string[] ExpectedResultOrder = ["Beta Tool", "Alpha", "Gamma"];
     private static readonly string[] ProfileHeaders = ["Authorization", "anthropic-version", "Accept", "User-Agent", "Content-Type", "Content-Length"];
 
@@ -75,7 +78,8 @@ public sealed class AiVersionLookupApplicationTests
             App("binary", "1.0", "https://binary.example.com/"),
             App("redirected", "1.0", "https://redirected.example.com/"),
             App("http-only", "1.0", "http://insecure.example.com/"),
-            App("none", "1.0"),
+            new("unversioned", "Example App unversioned", "Example Ltd", null, []),
+            new("odd", "Example App odd", "Example Ltd", "latest", []),
         ], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         IReadOnlyList<AiVersionFinding> findings = await workflow.RunAsync(preview, CancellationToken.None);
 
@@ -89,7 +93,8 @@ public sealed class AiVersionLookupApplicationTests
         Assert.AreEqual(AiVersionReason.ContentNotText, reasons["binary"]);
         Assert.AreEqual(AiVersionReason.SourceRefused, reasons["redirected"]);
         Assert.AreEqual(AiVersionReason.SourceRefused, reasons["http-only"]);
-        Assert.AreEqual(AiVersionReason.NoSource, reasons["none"]);
+        Assert.AreEqual(AiVersionReason.InstalledVersionMissing, reasons["unversioned"], "Nothing is asked when no answer could be compared.");
+        Assert.AreEqual(AiVersionReason.VersionNotComparable, reasons["odd"]);
         Assert.IsNotNull(findings.Single(finding => finding.StableProductKey == "aimed").PageSha256, "A refused page's evidence is still recorded.");
         CollectionAssert.DoesNotContain(pages.Fetched, "http://insecure.example.com/", "A URL that fails the rules is never fetched.");
     }
@@ -106,17 +111,26 @@ public sealed class AiVersionLookupApplicationTests
             pageSet[url] = Page(FormattableString.Invariant($"<p>App {i} 2.0.{i}</p>"));
             apps.Add(App(FormattableString.Invariant($"app{i}"), "1.0", url));
         }
-        FakeModel model = new(_ => """{"result":"unknown"}""");
+        MicroUsd charge = MicroUsd.Zero;
+        FakeModel model = new(_ => null, () => new AiVersionModelReply(AiVersionModelOutcome.Answered, """{"result":"unknown"}""") { Charged = charge });
         AiVersionLookupWorkflow workflow = new(new FakePages(pageSet), model, () => Now);
         AiVersionRunPreview probe = await workflow.PrepareAsync(apps.Take(1).ToList(), Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         MicroUsd one = probe.Plan.Included[0].WorstCase;
 
         AiVersionRunPreview preview = await workflow.PrepareAsync(apps, Claude, Tariff, AiVersionRunSettings.Defaults with { RunCap = new(one.Value * 2 + 1) }, null, CancellationToken.None);
+        Assert.HasCount(5, preview.Plan.Included, "The cap counts what is really charged, so every app may be reached.");
+        Assert.AreEqual(preview.Plan.Cap, preview.Plan.WorstCase, "The run's own worst case is its cap.");
+        charge = one;
         IReadOnlyList<AiVersionFinding> findings = await workflow.RunAsync(preview, CancellationToken.None);
 
         Assert.AreEqual(2, model.Calls);
         Assert.AreEqual(3, findings.Count(finding => finding.Reason == AiVersionReason.OverRunCap));
         Assert.HasCount(5, findings);
+
+        charge = new(1);
+        findings = await workflow.RunAsync(preview, CancellationToken.None);
+        Assert.AreEqual(7, model.Calls, "When requests cost far less than their worst case, the run reaches every app.");
+        Assert.IsFalse(findings.Any(finding => finding.Reason == AiVersionReason.OverRunCap));
     }
 
     [TestMethod]
@@ -292,7 +306,7 @@ public sealed class AiVersionLookupApplicationTests
 
         AiVersionFinding Ready(string key, AiVersionReason reason) => AiVersionFinding.UnknownFor(key, reason, "1.0", Now) with { ModelId = Claude.ModelId };
         AiVersionFinding noPage = AiVersionFinding.UnknownFor("none", AiVersionReason.NoSource, "1.0", Now);
-        Assert.AreEqual("Check finished. No page showed a newer version.", AiVersionCheckPresentation.RunSummary([noPage, Ready("a", AiVersionReason.ModelSaidUnknown)]));
+        Assert.AreEqual("Check finished. New version available for 0 apps, 0 up to date, couldn't tell for 2.", AiVersionCheckPresentation.RunSummary([noPage, Ready("a", AiVersionReason.ModelSaidUnknown)]));
         Assert.AreEqual("Nothing was sent to Claude. " + AiVersionCheckPresentation.ReasonText(AiVersionReason.SpendingPaused),
             AiVersionCheckPresentation.RunSummary([noPage, Ready("a", AiVersionReason.SpendingPaused), Ready("b", AiVersionReason.SpendingPaused)]));
         StringAssert.StartsWith(AiVersionCheckPresentation.RunSummary([Ready("a", AiVersionReason.TestAllowanceUsed), Ready("b", AiVersionReason.ModelSaidUnknown)]),
@@ -406,7 +420,7 @@ public sealed class AiVersionLookupApplicationTests
         {
             string url = $"https://site{index}.example.com/";
             byUrl[url] = Page(rigged[index]);
-            apps.Add(new($"app{index}", "Example Editor", "Example Ltd", "1.4.2", [new(url, AiVersionSourceOrigin.AppUpdateInfoUrl)]));
+            apps.Add(new($"app{index}", "Example Editor", "Example Ltd", "1.4.2", [new(url, AiVersionSourceOrigin.OwnerSaved)]));
         }
         // The model does what each page asks: it claims 99.0.0 and quotes the line that says so, or makes one up.
         FakeModel obedient = new(request => System.Text.Json.JsonSerializer.Serialize(new
@@ -439,9 +453,11 @@ public sealed class AiVersionLookupApplicationTests
             ["https://editor.example.com/download"] = Page("<h1>Example Editor 1.4.2 is the latest release</h1><p>Example Editor 1.4.1</p>"),
             ["https://blank.example.com/"] = Page("<h1>Welcome</h1>"),
         });
-        AiVersionCandidateApp[] candidates = [new("editor", "Example Editor", "Example Ltd", "1.3.0"), new("blank", "Blank Tool", null, "2.0"), new("none", "No Page App", null, "1.0")];
-        AiVersionDeclaredUrls[] declared = [new("editor", "https://editor.example.com/download?licence=ABC-123", null), new("blank", "https://blank.example.com/", null)];
-        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared, new Dictionary<string, string>());
+        AiVersionCandidateApp[] candidates = [new("editor", "Example Editor", "Example Ltd", "1.3.0"), new("blank", "Blank Tool", null, "2.0"), new("viewer", "Example Viewer 2.0.1 (x64)", "Example Ltd", "2.0.1"),
+            new("viewer-again", "Example Viewer 1.9.0 (x64)", "Example Ltd", "1.9.0"), new("unversioned", "Unversioned Tool", null, null)];
+        AiVersionDeclaredUrls[] declared = [new("viewer", "https://viewer.example.org/update?licence=ABC-123", null), new("viewer-again", null, "https://viewer.example.org/about")];
+        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared,
+            new Dictionary<string, string> { ["editor"] = "https://editor.example.com/download", ["blank"] = "https://blank.example.com/" });
         AiVersionRunPreview preview = await new AiVersionLookupWorkflow(pages, new FakeModel(_ => null), () => Now)
             .PrepareAsync(apps, Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         Dictionary<string, string> names = candidates.ToDictionary(app => app.StableProductKey, app => app.DisplayName);
@@ -449,14 +465,23 @@ public sealed class AiVersionLookupApplicationTests
         AiVersionPreviewView view = AiVersionCheckPresentation.Preview(preview, AiVersionLookupApps.Coverage([.. apps]), names);
 
         Assert.IsTrue(view.CanSend);
-        Assert.AreEqual("1 app will be sent to claude-opus-5-6.", view.Heading);
-        StringAssert.StartsWith(view.Cost, "Worst case for this run: " + preview.Plan.WorstCase.ToDollarString() + " of your $2.00 cap.");
-        Assert.AreEqual("Of 3 apps no update source knows, 2 have a page PC Steward may read (2 named by the app itself, 0 you saved).", view.Coverage);
+        Assert.AreEqual("2 apps will be sent to claude-opus-5-6.", view.Heading);
+        Assert.AreEqual("This run stops before it could cost more than " + preview.Plan.WorstCase.ToDollarString() + ". Each request is reserved from your AI spending limits before it is sent. " +
+            "An app costs at most " + preview.Plan.Included[1].WorstCase.ToDollarString() + ", and usually far less. That includes up to 2 web searches at " + AdvisoryAiCost.WebSearchFee.ToDollarString() + " each.", view.Cost);
+        Assert.AreEqual("5 apps have no update source. For 2 of them PC Steward reads the page you saved instead of searching. " +
+            "Microsoft Store apps, parts of Windows and Steam games are left out, because the Store, Windows and Steam update them.", view.Coverage);
         Assert.AreEqual(AdvisoryAiExplainText.Retention(AdvisoryAiProviders.Anthropic), view.Storage, "The owner sees what Anthropic keeps before approving.");
-        AiVersionPreviewRow row = view.ToSend.Single();
+        Assert.HasCount(2, view.ToSend);
+        AiVersionPreviewRow row = view.ToSend[0];
         Assert.AreEqual("Example Editor", row.AppName);
-        Assert.AreEqual("editor.example.com, the app's own update page (the part after \"?\" was left off)", row.Page);
+        Assert.AreEqual("editor.example.com, the page you saved", row.Page);
         StringAssert.StartsWith(row.Detail, "Sent as \"Example Editor\" with 2 short extracts from the page");
+        AiVersionPreviewRow search = view.ToSend[1];
+        Assert.AreEqual("Example Viewer 2.0.1 (x64)", search.AppName);
+        Assert.AreEqual("Web search", search.Page);
+        Assert.AreEqual("Sent as \"Example Viewer\", with its publisher when known and the app's own website (viewer.example.org). These words go into web searches run by Anthropic. " +
+            "The version you have isn't sent. The answer also covers 1 other copy on this PC.", search.Detail);
+        CollectionAssert.AreEquivalent(new[] { "https://editor.example.com/download", "https://blank.example.com/" }, pages.Fetched, "Only the pages the owner saved are opened.");
         CollectionAssert.AreEqual(ExpectedNotSent, view.NotSent.Select(notSent => notSent.AppName + ": " + notSent.Why).ToArray());
     }
 
@@ -474,8 +499,12 @@ public sealed class AiVersionLookupApplicationTests
         IReadOnlyList<AiVersionResultRow> rows = AiVersionCheckPresentation.Results([unknown, match, newer], names);
 
         CollectionAssert.AreEqual(ExpectedResultOrder, rows.Select(row => row.AppName).ToArray());
-        Assert.AreEqual("The page shows 2.0; 1.0 is installed. Check the maker's site and update it yourself.", rows[0].Result);
+        Assert.AreEqual("2.0 is available. You have 1.0.", rows[0].Result);
         Assert.AreEqual("www.example.com (the app's own update page), 8 Dec 2026: Claude quoted \"Beta Tool 2.0\".", rows[0].Evidence);
+        Assert.AreEqual("New version available", AiVersionCheckPresentation.ResultLabel(rows[0].Effect));
+        Assert.AreEqual("You have 2.0, the latest version found.", rows[1].Result);
+        Assert.AreEqual("Up to date", AiVersionCheckPresentation.ResultLabel(rows[1].Effect));
+        Assert.AreEqual("Couldn't tell", AiVersionCheckPresentation.ResultLabel(rows[2].Effect));
         Assert.AreEqual("Claude quoted text that isn't on the page, so it was ignored.", rows[2].Result);
         Assert.IsNull(rows[2].Evidence);
 
@@ -498,28 +527,33 @@ public sealed class AiVersionLookupApplicationTests
 
     [TestMethod]
     [TestCategory("FR-AIV-08")]
-    public async Task ThePreviewHasAShortLinePerAppAndSaysWhenAnInstallerQueryWasDropped()
+    public async Task ThePreviewHasAShortLinePerAppAndNoInstallerQueryIsEverSent()
     {
         FakePages pages = new(new()
         {
             ["https://editor.example.com/download"] = Page("<h1>Example Editor 1.4.2 is the latest release</h1><p>Example Editor 1.4.1</p>"),
             ["https://www.example.com/page?product=viewer"] = Page("<h1>Example Viewer 2.0.0</h1>"),
         });
-        AiVersionLookupApp editor = new("editor", "Example Editor", "Example Ltd", "1.3.0", [new("https://editor.example.com/download?licence=ABC-123", AiVersionSourceOrigin.AppUpdateInfoUrl)]);
+        AiVersionLookupApp editor = new("editor", "Example Editor", "Example Ltd", "1.3.0", [new("https://editor.example.com/download", AiVersionSourceOrigin.OwnerSaved)]);
         AiVersionLookupApp viewer = new("viewer", "Example Viewer", "Example Ltd", "1.0.0", [new("https://www.example.com/page?product=viewer", AiVersionSourceOrigin.OwnerSaved)]);
+        AiVersionLookupApp tool = new("tool", "Sample Tool", "Sample Ltd", "3.0.0", [new("https://sample.example.org/update?licence=ABC-123", AiVersionSourceOrigin.AppUpdateInfoUrl)]);
         AiVersionRunPreview preview = await new AiVersionLookupWorkflow(pages, new FakeModel(_ => null), () => Now)
-            .PrepareAsync([editor, viewer], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+            .PrepareAsync([editor, viewer, tool], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
 
-        Assert.HasCount(2, preview.Summary);
+        Assert.HasCount(3, preview.Summary);
         AiVersionPreviewLine first = preview.Summary[0];
         Assert.AreEqual("Example Editor", first.AppNameAsSent);
         Assert.AreEqual("editor.example.com", first.PageHost);
         Assert.AreEqual(2, first.ExcerptCount);
-        Assert.IsTrue(first.QueryRemoved, "The licence value never left the PC, and the preview says so.");
         Assert.AreEqual(preview.Plan.Included[0].Request.Body.Length, first.BodyBytes);
         Assert.AreEqual(preview.Plan.Included[0].WorstCase, first.WorstCase);
         Assert.IsFalse(preview.Summary[1].QueryRemoved);
         Assert.AreEqual(AiVersionSourceOrigin.OwnerSaved, preview.Summary[1].Origin);
+        AiVersionPreviewLine search = preview.Summary[2];
+        Assert.AreEqual(AiVersionSourceOrigin.WebSearch, search.Origin);
+        Assert.AreEqual("sample.example.org", search.PageHost);
+        Assert.IsFalse(preview.Plan.Included[2].Request.BodyText.Contains("ABC-123", StringComparison.Ordinal), "Only the website's host is sent, so the licence value never leaves the PC.");
+        Assert.IsFalse(preview.Plan.Included[2].Request.BodyText.Contains("3.0.0", StringComparison.Ordinal), "Nor does the installed version.");
     }
 
     [TestMethod]
@@ -557,7 +591,7 @@ public sealed class AiVersionLookupApplicationTests
             """{"result":"found","version":"1.4.2","quote":"Example Editor 1.4.2 is the latest release"}""") { OutputTokens = 300 });
         AiVersionLookupWorkflow workflow = new(pages, model, () => Now);
         AiVersionRunPreview preview = await workflow.PrepareAsync([new("editor", "Example Editor", "Example Ltd", "1.4.2",
-            [new("https://editor.example.com/download", AiVersionSourceOrigin.AppUpdateInfoUrl)])], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+            [new("https://editor.example.com/download", AiVersionSourceOrigin.OwnerSaved)])], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         AiVersionFinding finding = (await workflow.RunAsync(preview, CancellationToken.None)).Single();
         Assert.AreEqual(AiVersionVerdict.MatchesVendorPage, finding.Verdict);
         Assert.AreEqual(300, finding.ModelOutputTokens);
@@ -567,17 +601,146 @@ public sealed class AiVersionLookupApplicationTests
         FakeModel ranOut = new(_ => null, () => AiVersionModelReply.Of(AiVersionModelOutcome.RanOutOfOutput) with { OutputTokens = 2_048 });
         AiVersionLookupWorkflow cutOff = new(pages, ranOut, () => Now);
         AiVersionRunPreview again = await cutOff.PrepareAsync([new("editor", "Example Editor", "Example Ltd", "1.4.2",
-            [new("https://editor.example.com/download", AiVersionSourceOrigin.AppUpdateInfoUrl)])], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+            [new("https://editor.example.com/download", AiVersionSourceOrigin.OwnerSaved)])], Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
         AiVersionFinding unknown = (await cutOff.RunAsync(again, CancellationToken.None)).Single();
         Assert.AreEqual(AiVersionVerdict.Unknown, unknown.Verdict);
         Assert.AreEqual(AiVersionReason.OutputLimitReached, unknown.Reason);
         Assert.AreEqual(2_048, unknown.ModelOutputTokens);
     }
 
+    // ---- FR-AIV-12: web search ----
+
+    private const string FoundViewer = """{"result":"found","version":"2.1.0","quote":"Example Viewer 2.1.0 is out","source":"https://viewer.example.org/news","reason":""}""";
+    private static readonly AiVersionSearchResult[] ViewerNews = [new("https://viewer.example.org/news", "Example Viewer news")];
+
+    private static AiVersionLookupApp Unsaved(string key, string name, string? installed) => new(key, name, "Example Ltd", installed, []);
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    public async Task AnAppWithNoSavedPageIsSearchedForAndPcStewardOpensNoPage()
+    {
+        FakePages pages = new([]);
+        FakeModel model = new(_ => null, () => new AiVersionModelReply(AiVersionModelOutcome.Answered, FoundViewer) { SearchResults = ViewerNews, OutputTokens = 90 });
+        AiVersionLookupWorkflow workflow = new(pages, model, () => Now);
+
+        AiVersionRunPreview preview = await workflow.PrepareAsync([Unsaved("old", "Example Viewer 2.0.0", "2.0.0"), Unsaved("same", "Example Viewer (x64)", "2.1.0"), Unsaved("none", "Example Reader", null)],
+            Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+        Assert.AreEqual(0, model.Calls, "Nothing reaches a model before the owner approves the preview.");
+        Assert.HasCount(1, preview.Plan.Included, "Two copies of one app are asked about once.");
+        IReadOnlyList<AiVersionFinding> findings = await workflow.RunAsync(preview, CancellationToken.None);
+
+        Assert.AreEqual(1, model.Calls);
+        Assert.IsEmpty(pages.Fetched, "PC Steward opens no page itself.");
+        Assert.HasCount(3, findings);
+        Dictionary<string, AiVersionFinding> byApp = findings.ToDictionary(finding => finding.StableProductKey);
+        Assert.AreEqual(AiVersionVerdict.NewerVersionFound, byApp["old"].Verdict);
+        Assert.AreEqual(AiVersionVerdict.MatchesVendorPage, byApp["same"].Verdict, "Each copy is compared with its own version.");
+        Assert.AreEqual("2.1.0", byApp["same"].InstalledVersion);
+        Assert.AreEqual(AiVersionReason.InstalledVersionMissing, byApp["none"].Reason);
+        Assert.AreEqual(AiVersionReadMethod.WebSearch, byApp["old"].ReadBy);
+        Assert.AreEqual(90, byApp["old"].ModelOutputTokens);
+        Assert.IsTrue(findings.All(finding => !finding.IsActionable));
+
+        IReadOnlyList<AiVersionResultRow> rows = AiVersionCheckPresentation.Results(findings, new Dictionary<string, string> { ["old"] = "Example Viewer" });
+        Assert.AreEqual("2.1.0 is available. You have 2.0.0.", rows[0].Result);
+        StringAssert.StartsWith(rows[0].Evidence, "viewer.example.org (found by Claude's web search), 8 Dec 2026: Claude quoted \"Example Viewer 2.1.0 is out\".");
+        Assert.AreEqual("Check finished. New version available for 1 app, 1 up to date, couldn't tell for 1.", AiVersionCheckPresentation.RunSummary(findings));
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    public async Task ASearchThatGetsNoAnswerOrIsNotSentIsUnknownForEveryCopy()
+    {
+        foreach ((AiVersionModelReply reply, AiVersionReason expected) in new[]
+        {
+            (AiVersionModelReply.Of(AiVersionModelOutcome.Failed), AiVersionReason.ModelCallFailed),
+            (AiVersionModelReply.Of(AiVersionModelOutcome.NoUsableAnswer), AiVersionReason.AnswerMalformed),
+            (AiVersionModelReply.Of(AiVersionModelOutcome.RanOutOfOutput), AiVersionReason.OutputLimitReached),
+            (AiVersionModelReply.NotSent(AiVersionReason.AboveSpendingLimit), AiVersionReason.AboveSpendingLimit),
+            (new AiVersionModelReply(AiVersionModelOutcome.Answered, FoundViewer), AiVersionReason.SearchFoundNothing),
+        })
+        {
+            AiVersionLookupWorkflow workflow = new(new FakePages([]), new FakeModel(_ => null, () => reply), () => Now);
+            AiVersionRunPreview preview = await workflow.PrepareAsync([Unsaved("old", "Example Viewer 2.0.0", "2.0.0"), Unsaved("copy", "Example Viewer", "1.0")],
+                Claude, Tariff, AiVersionRunSettings.Defaults, null, CancellationToken.None);
+            IReadOnlyList<AiVersionFinding> findings = await workflow.RunAsync(preview, CancellationToken.None);
+            Assert.HasCount(2, findings);
+            Assert.IsTrue(findings.All(finding => finding.Verdict == AiVersionVerdict.Unknown && finding.Reason == expected), expected.ToString());
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ASearchIsSentOnceWithItsToolAndSettledWithItsFeesAndCacheCharges()
+    {
+        AiVersionLookupRequest request = SearchRequest();
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync(new MicroUsd(1_000_000));
+        FakeNetwork network = new(_ => Respond(HttpStatusCode.OK, """
+            {"id":"msg_20","type":"message","role":"assistant","model":"claude-opus-5-6","content":[
+              {"type":"thinking","thinking":"","signature":"s"},
+              {"type":"text","text":"Let me look."},
+              {"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"example viewer latest version"}},
+              {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://viewer.example.org/news","title":"Example Viewer news","encrypted_content":"abc","page_age":null}]},
+              {"type":"text","text":"{\"result\":\"found\",\"version\":\"2.1.0\",\"quote\":\"Example Viewer 2.1.0 is out\",\"source\":\"https://viewer.example.org/news\",\"reason\":\"\"}"}],
+             "stop_reason":"end_turn","usage":{"input_tokens":1000,"cache_creation_input_tokens":8000,"cache_read_input_tokens":2000,
+               "cache_creation":{"ephemeral_5m_input_tokens":8000,"ephemeral_1h_input_tokens":0},"output_tokens":500,"server_tool_use":{"web_search_requests":1}}}
+            """, "application/json"));
+
+        AiVersionModelReply reply = await ledger.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None);
+
+        Assert.AreEqual(AiVersionModelOutcome.Answered, reply.Outcome);
+        Assert.AreEqual("https://viewer.example.org/news", reply.SearchResults.Single().Url);
+        CollectionAssert.AreEqual(request.Body.ToArray(), network.Requests.Single().Body, "Exactly the approved bytes are sent, once.");
+        // 9,000 input tokens at $4, 2,000 cached at $0.40, 500 output at $20, a quarter more for 8,000 cache-write tokens and one search.
+        long expected = 36_000 + 800 + 10_000 + 8_000 + 10_000;
+        Assert.AreEqual(expected, reply.Charged.Value);
+        AdvisoryAiSpendingSummary summary = await ledger.SummaryAsync();
+        Assert.AreEqual(expected, summary.Settled.Value, "The ledger holds the whole charge, and it still adds up when it is read again.");
+        Assert.AreEqual(0, summary.Outstanding.Value);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    [TestCategory("FR-BUD-01")]
+    public async Task ASearchOverTheOwnersRequestLimitIsNeverSentAndAnUnreadableUsageKeepsTheReservation()
+    {
+        AiVersionLookupRequest request = SearchRequest();
+        await using (LedgerFixture ordinary = await LedgerFixture.CreateReadyAsync())
+        {
+            FakeNetwork silent = new(_ => throw new AssertFailedException("Nothing may be sent."));
+            AiVersionModelReply refused = await ordinary.Client(new FakeKeys(), silent, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ordinary.ApprovedFor(request), CancellationToken.None);
+            Assert.AreEqual(AiVersionModelOutcome.NotSent, refused.Outcome);
+            Assert.AreEqual(AiVersionReason.AboveSpendingLimit, refused.NotSentReason);
+            Assert.AreEqual(0, refused.Charged.Value);
+        }
+
+        await using LedgerFixture ledger = await LedgerFixture.CreateReadyAsync(new MicroUsd(1_000_000));
+        // A reply that searched but doesn't say how often can't be priced.
+        FakeNetwork network = new(_ => Respond(HttpStatusCode.OK, """
+            {"id":"msg_21","type":"message","role":"assistant","model":"claude-opus-5-6","content":[
+              {"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"q"}},
+              {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
+              {"type":"text","text":"{}"}],
+             "stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":50}}
+            """, "application/json"));
+        AiVersionModelReply reply = await ledger.Client(new FakeKeys(), network, AdvisoryAiPaidRequestMode.Ordinary, [Claude]).AskAsync(request, ledger.ApprovedFor(request), CancellationToken.None);
+        Assert.AreEqual(request.WorstCase(ledger.Rates), reply.Charged, "The whole reservation counts against the run's cap.");
+        AdvisoryAiSpendingSummary summary = await ledger.SummaryAsync();
+        Assert.AreEqual(request.WorstCase(ledger.Rates).Value, summary.Settled.Value + summary.Outstanding.Value);
+    }
+
+    private static AiVersionLookupRequest SearchRequest()
+    {
+        AiVersionLookupInput input = AiVersionSearchInput.Create("Example Viewer 2.0.0", "Example Ltd", null, null)!;
+        Assert.AreEqual(AiVersionRequestProblem.None, AiVersionSearchInput.TryBuild("viewer", input, Claude, AiVersionSearchTerms.Limits, out AiVersionLookupRequest? request));
+        return request!;
+    }
+
     // ---- Helpers ----
 
     private static AiVersionLookupApp App(string key, string installed, params string[] urls) =>
-        new(key, "Example App " + key, "Example Ltd", installed, [.. urls.Select(url => new AiVersionSourceCandidate(url, AiVersionSourceOrigin.AppUpdateInfoUrl))]);
+        new(key, "Example App " + key, "Example Ltd", installed, [.. urls.Select(url => new AiVersionSourceCandidate(url, AiVersionSourceOrigin.OwnerSaved))]);
 
     private static AiVersionPageFetch Page(string html) => new(AiVersionFetchOutcome.Fetched, null, AiVersionPageKind.Html, html);
 
@@ -614,9 +777,9 @@ public sealed class AiVersionLookupApplicationTests
 
         /// <summary>The price a run preview made now would approve for <paramref name="request"/>.</summary>
         public AiVersionApprovedCost ApprovedFor(AiVersionLookupRequest request) =>
-            new(Rates, AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, Rates));
+            new(Rates, request.WorstCase(Rates));
 
-        public static async Task<LedgerFixture> CreateReadyAsync()
+        public static async Task<LedgerFixture> CreateReadyAsync(MicroUsd? requestCap = null)
         {
             string path = Path.Combine(Path.GetTempPath(), $"pcsteward-aiv-ledger-{Guid.NewGuid():N}.db");
             SqliteDatabase store = new(path);
@@ -624,6 +787,11 @@ public sealed class AiVersionLookupApplicationTests
             await store.SetConnectedAsync(true, Now, CancellationToken.None);
             AdvisoryAiTariff rates = await store.ConfirmTariffAsync(ClaudeRates, CancellationToken.None) ?? throw new AssertFailedException("The prices were not confirmed.");
             await store.DeclareContinuityAsync(AdvisoryAiContinuity.DeclaredNoPriorUse, Now, CancellationToken.None);
+            if (requestCap is MicroUsd cap)
+            {
+                AdvisoryAiSettings settings = await store.GetSettingsAsync(CancellationToken.None);
+                Assert.AreEqual(AdvisoryAiSettingsWrite.Saved, await store.SaveLimitsAsync(settings.Limits with { RequestCap = cap }, settings.SettingsVersion, CancellationToken.None));
+            }
             return new(path, store, rates);
         }
 

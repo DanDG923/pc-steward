@@ -152,7 +152,7 @@ In the same spirit, the reservation prices the request as approved: the requeste
 
 ## Addendum A3 (accepted 2026-12-10): Anthropic provider
 
-In [ADR-038](ADR-038-AI-ASSISTED-VERSION-LOOKUP.md#adr-028-addendum-a3-anthropic-as-a-second-provider-accepted-2026-12-10). Proposed 2026-12-08 and accepted by the owner on 2026-12-10: the Anthropic route and closed header set, a raw `HttpClient` transport instead of an SDK, and the byte-level token bound for Claude, checked against the reported usage on the first live request. Claude runs at high effort (owner, 2026-12-10); the model is Claude Opus 5.6 since 2026-12-21, which Anthropic serves only with 30-day retention (ADR-038 revision 4).
+In [ADR-038](ADR-038-AI-ASSISTED-VERSION-LOOKUP.md#adr-028-addendum-a3-anthropic-as-a-second-provider-accepted-2026-12-10). Proposed 2026-12-08 and accepted by the owner on 2026-12-10: the Anthropic route and closed header set, a raw `HttpClient` transport instead of an SDK, and the byte-level token bound for Claude, checked against the reported usage on the first live request. Claude runs at high effort (owner, 2026-12-10); the model is Claude Opus 5.6 since 2026-12-21, which Anthropic serves only with 30-day retention (ADR-038 revision 4). Since 2026-12-22 (ADR-038 revision 5, owner's choice "Let Claude search") the version check's requests may carry one tool, Anthropic's web search; its results are input the byte-level bound can't cover, so a planning figure is reserved for them. No other request carries a tool.
 
 ## Reconsider when
 

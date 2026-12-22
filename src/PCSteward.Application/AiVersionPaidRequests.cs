@@ -60,6 +60,8 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
     public static long AdmittedResponseBytes(AiVersionLookupRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // The provider adds the search results itself, so no bound can be proven for them (ADR-038 rule 19a): the global ceiling applies.
+        if (request.IsSearch) return AdvisoryAiResourcePolicy.MaximumResponseBytes;
         return Math.Min(AdvisoryAiResourcePolicy.MaximumResponseBytes, request.Model.ResponseBytes(request.Limits.MaximumInputTokens, request.Limits.MaximumOutputTokens));
     }
 
@@ -82,7 +84,7 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         MicroUsd reservation;
         try
         {
-            reservation = AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, tariff);
+            reservation = request.WorstCase(tariff);
         }
         catch (OverflowException)
         {
@@ -154,17 +156,19 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
         AdvisoryAiSettlement settlement = AdvisoryAiSettlementRule.AfterStatus(AdvisoryAiSettlementRule.Decide(outcome, response, reserve.Reservation, tariff), outcome, sent.HttpStatus);
         await ledger.SettleAsync(reserve.RequestId, settlement, response?.Usage, response?.ResponseId, utcNow(), CancellationToken.None).ConfigureAwait(false);
 
-        if (response is null) return AiVersionModelReply.Of(outcome == AdvisoryAiDispatchOutcome.NotSent ? AiVersionModelOutcome.NotSent : AiVersionModelOutcome.Failed);
+        MicroUsd charged = settlement.Committed;
+        if (response is null)
+            return AiVersionModelReply.Of(outcome == AdvisoryAiDispatchOutcome.NotSent ? AiVersionModelOutcome.NotSent : AiVersionModelOutcome.Failed) with { Charged = charged };
         long? outputTokens = response.UsageReliable ? response.Usage?.OutputTokens : null;
-        if (sent.HttpStatus != 200) return AiVersionModelReply.Of(AiVersionModelOutcome.Failed) with { OutputTokens = outputTokens };
+        if (sent.HttpStatus != 200) return AiVersionModelReply.Of(AiVersionModelOutcome.Failed) with { OutputTokens = outputTokens, Charged = charged };
         if (response.Status == AdvisoryAiAnswerStatus.Completed && response.Text is not null)
-            return new(AiVersionModelOutcome.Answered, response.Text) { OutputTokens = outputTokens };
+            return new(AiVersionModelOutcome.Answered, response.Text) { OutputTokens = outputTokens, Charged = charged, SearchResults = response.SearchResults };
         // ADR-038 "First use": a reply that stopped at the output limit is told apart from a malformed one, so the host test shows
         // how often high effort runs out.
         AiVersionModelOutcome unusable = response.Status == AdvisoryAiAnswerStatus.Incomplete && response.IncompleteReason == AdvisoryAiIncompleteReason.OutputLimit
             ? AiVersionModelOutcome.RanOutOfOutput
             : AiVersionModelOutcome.NoUsableAnswer;
-        return AiVersionModelReply.Of(unusable) with { OutputTokens = outputTokens };
+        return AiVersionModelReply.Of(unusable) with { OutputTokens = outputTokens, Charged = charged };
     }
 
     /// <summary>
@@ -175,6 +179,8 @@ public sealed class AiVersionLedgeredModelClient : IAiVersionModelClient
     {
         try
         {
+            if (request.IsSearch)
+                return AnthropicMessagesReader.ReadSearch(sent.Body.AsSpan(), request.Model.ModelId, AdmittedResponseBytes(request), request.Limits.MaximumOutputTokens, request.MaximumSearches);
             return AnthropicMessagesReader.Read(sent.Body.AsSpan(), request.Model.ModelId, AdmittedResponseBytes(request), request.InputTokenUpperBound, request.Limits.MaximumOutputTokens);
         }
 #pragma warning disable CA1031 // Any reader failure after the claim must be settled as an untrusted reply, never lost.

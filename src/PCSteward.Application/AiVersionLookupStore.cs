@@ -47,11 +47,13 @@ public static class AiVersionStoredFindings
         if (finding.RequestedUrl is { } requested && !IsHttps(requested)) return false;
         if (finding.FinalUrl is { } final && !IsHttps(final)) return false;
         if (finding.Verdict == AiVersionVerdict.Unknown) return true;
+        // A page a web search returned was never opened by PC Steward, so it has no hash; the search origin and read method go together.
+        bool search = finding.ReadBy == AiVersionReadMethod.WebSearch;
         if (finding.Reason != AiVersionReason.None || finding.ReadBy == AiVersionReadMethod.None || finding.SourceOrigin is null || finding.RequestedUrl is null ||
-            finding.FinalUrl is null || finding.FetchedAtUtc is null || finding.PageSha256 is null || string.IsNullOrWhiteSpace(finding.PageVersion) ||
-            VersionComparison.IsPrerelease(finding.PageVersion))
+            finding.FinalUrl is null || finding.FetchedAtUtc is null || finding.PageSha256 is null != search || string.IsNullOrWhiteSpace(finding.PageVersion) ||
+            finding.SourceOrigin == AiVersionSourceOrigin.WebSearch != search || VersionComparison.IsPrerelease(finding.PageVersion))
             return false;
-        if (finding.ReadBy == AiVersionReadMethod.ModelQuote && (string.IsNullOrWhiteSpace(finding.ModelId) || string.IsNullOrWhiteSpace(finding.Quote) ||
+        if (finding.ReadBy is AiVersionReadMethod.ModelQuote or AiVersionReadMethod.WebSearch && (string.IsNullOrWhiteSpace(finding.ModelId) || string.IsNullOrWhiteSpace(finding.Quote) ||
             !AiVersionFindingRules.ContainsVersionToken(finding.Quote, finding.PageVersion)))
             return false;
         VersionComparisonOutcome outcome = VersionComparison.Compare(new(finding.InstalledVersion, finding.PageVersion)).Outcome;

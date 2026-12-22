@@ -30,7 +30,10 @@ public sealed partial class SqliteDatabase : IAiVersionLookupStore
             // FR-AIV-09: the WinGet comparison run's scored results, kept apart from findings so they are never shown as an app's result.
             "CREATE TABLE IF NOT EXISTS ai_version_shadow_results (id INTEGER PRIMARY KEY AUTOINCREMENT, stable_product_key TEXT NOT NULL, winget_version TEXT NOT NULL, " +
             "outcome INTEGER NOT NULL, verdict INTEGER NOT NULL, reason INTEGER NOT NULL, page_version TEXT, model_id TEXT, output_tokens INTEGER, checked_at TEXT NOT NULL); " +
-            "CREATE INDEX IF NOT EXISTS ix_ai_version_shadow_results_product ON ai_version_shadow_results(stable_product_key, id);",
+            "CREATE INDEX IF NOT EXISTS ix_ai_version_shadow_results_product ON ai_version_shadow_results(stable_product_key, id); " +
+            // FR-AIV-12: what a settled web-search request used beyond its tokens, part of the spending ledger (SqliteAdvisoryAi.cs).
+            "CREATE TABLE IF NOT EXISTS ai_request_extras (request_id TEXT NOT NULL PRIMARY KEY CHECK(length(request_id)=36), web_searches INTEGER NOT NULL CHECK(web_searches >= 0), " +
+            "cache_write_tokens INTEGER NOT NULL CHECK(cache_write_tokens >= 0), long_cache_write_tokens INTEGER NOT NULL CHECK(long_cache_write_tokens >= 0));",
             cancellationToken, transaction);
 
     public async Task<AiVersionUrlProblem> SaveOwnerUrlAsync(string stableProductKey, string url, DateTimeOffset savedAtUtc, CancellationToken cancellationToken)

@@ -91,6 +91,16 @@
 - `FR-CE-03`: `CyberEssentialsPresentationTests.ThePageIsASelfCheckThatChangesNothing`; navigation tests updated for the ninth item (`DesktopFoundationsPresentationTests`, `UiRedesignContractTests`).
 - Not yet shown on a real PC: the page needs a Windows build, and the readers' values on the owner's PC haven't been compared with Windows Security.
 
+# AI check for outdated apps: Claude searches the web (2026-12-22)
+
+`FR-AIV-12`, `FR-AIV-01` to `FR-AIV-03`, `FR-AIV-06` to `FR-AIV-09`, `FR-BUD-01`, ADR-038 revision 5, ADR-028 addendum A3 and ADR-029 (Claude test envelope); [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).
+
+- `AiVersionSearchTests` (Domain): the exact request and what it leaves out, reading a reply with searches in it, usage, fees and cache prices, the test envelope per provider, and every way an answer ends Unknown.
+- `AiVersionLookupApplicationTests` (`FR-AIV-12`): a search opens no page, a reply without an answer is Unknown, the ledger settles fees and cache charges, and a request over the owner's limit isn't sent.
+- `AiVersionCheckServiceTests` (`FR-AIV-12`): Store apps and Steam games are left out, the page names the per-request limit to set, apps never reached come first, a search finding is stored without a page hash, and a run says where it is, saves each answer at once and stops between apps.
+- `AdvisoryAiLedgerTests`: a charge's searches and cache writes are kept, checked again on every read, and survive compaction.
+- `AiVersionLookupBoundaryTests`: only the check itself names its search types; a run is sent only inside the exclusive data lease.
+
 # AI check for outdated apps: the WinGet comparison (2026-12-21)
 
 `FR-AIV-09`, ADR-038 rule 20; [brief](V3_AI_VERSION_LOOKUP.md); [host test steps](../review/AI_VERSION_CHECK_HOST_TEST.md).

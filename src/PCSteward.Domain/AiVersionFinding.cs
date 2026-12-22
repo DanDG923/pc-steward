@@ -32,6 +32,9 @@ public enum AiVersionAnswerProblem
 /// <summary>One strictly read answer. <see cref="Version"/> has any leading <c>v</c> removed.</summary>
 public sealed record AiVersionAnswer(AiVersionAnswerKind Kind, AiVersionAnswerProblem Problem, string? Version, string? Quote, string? Reason)
 {
+    /// <summary>For a search answer: the address of the page it says shows the version, unchecked.</summary>
+    public string? Source { get; init; }
+
     public static AiVersionAnswer Malformed(AiVersionAnswerProblem problem) => new(AiVersionAnswerKind.Malformed, problem, null, null, null);
 }
 
@@ -98,6 +101,47 @@ public static partial class AiVersionAnswerReader
             }
         }
         catch (JsonException)
+        {
+            return AiVersionAnswer.Malformed(AiVersionAnswerProblem.NotOneJsonObject);
+        }
+    }
+
+    /// <summary>The most characters a search answer may have: its other fields and one address.</summary>
+    public const int MaximumSearchAnswerChars = MaximumAnswerChars + AiVersionSourcePolicy.MaximumUrlLength;
+
+    /// <summary>
+    /// FR-AIV-12 (ADR-038 rule 13a): reads a search answer: one JSON object with exactly the closed text fields <c>result</c>,
+    /// <c>version</c>, <c>quote</c>, <c>source</c> and <c>reason</c>. A link may appear only in <c>source</c>.
+    /// </summary>
+    public static AiVersionAnswer ReadSearch(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.Empty);
+        if (text.Length > MaximumSearchAnswerChars) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.TooLong);
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(Unfence(text.Trim()), new JsonDocumentOptions { MaxDepth = 2, CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.NotOneJsonObject);
+            Dictionary<string, string> fields = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (property.Name is not ("result" or "version" or "quote" or "source" or "reason")) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.UnknownField);
+                if (property.Value.ValueKind != JsonValueKind.String) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.WrongFieldType);
+                string value = property.Value.GetString() ?? string.Empty;
+                if (property.Name != "source" && Link().IsMatch(value)) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.ContainsLink);
+                if (!fields.TryAdd(property.Name, value.Trim())) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.RepeatedField);
+            }
+            if (!fields.TryGetValue("result", out string? result)) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.MissingField);
+            string reason = fields.GetValueOrDefault("reason", string.Empty);
+            if (reason.Length > MaximumReasonChars) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.ReasonTooLong);
+            if (result == "unknown") return new(AiVersionAnswerKind.Unknown, AiVersionAnswerProblem.None, null, null, reason.Length == 0 ? null : reason);
+            if (result != "found") return AiVersionAnswer.Malformed(AiVersionAnswerProblem.UnknownResult);
+            string version = fields.GetValueOrDefault("version", string.Empty), quote = fields.GetValueOrDefault("quote", string.Empty), source = fields.GetValueOrDefault("source", string.Empty);
+            if (version.Length == 0 || quote.Length == 0 || source.Length == 0) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.MissingField);
+            if (version.Length > MaximumVersionChars || !PlainVersion().IsMatch(version)) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.VersionNotPlain);
+            if (quote.Length > MaximumQuoteChars) return AiVersionAnswer.Malformed(AiVersionAnswerProblem.QuoteTooLong);
+            return new(AiVersionAnswerKind.Found, AiVersionAnswerProblem.None, version.TrimStart('v', 'V'), quote, null) { Source = source };
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return AiVersionAnswer.Malformed(AiVersionAnswerProblem.NotOneJsonObject);
         }
@@ -178,6 +222,15 @@ public enum AiVersionReason
 
     /// <summary>Not sent: no saved key could be read.</summary>
     KeyNotRead = 29,
+
+    /// <summary>FR-AIV-12: Claude's web search returned no page, so there is nothing its answer could rest on.</summary>
+    SearchFoundNothing = 30,
+
+    /// <summary>FR-AIV-12: the page the answer names isn't one its own search returned, or isn't one that may be used.</summary>
+    SourceNotInSearch = 31,
+
+    /// <summary>FR-AIV-12: neither the page's title or address nor the quote names this app, so it may be another product's.</summary>
+    SearchPageNotAboutApp = 32,
 }
 
 /// <summary>What a reason says about whether the app was ever asked about.</summary>
@@ -211,6 +264,12 @@ public enum AiVersionReadMethod
 
     /// <summary>Code read it from a release feed (appcast, RSS, Atom, GitHub releases or a JSON version file). No model was asked.</summary>
     ReleaseFeed = 2,
+
+    /// <summary>
+    /// FR-AIV-12: Claude found it with a web search and quoted a page its search returned. PC Steward never saw that page, so the
+    /// quote is Claude's word; code checked only the page's address, that the app is named, and the version in the quote.
+    /// </summary>
+    WebSearch = 3,
 }
 
 /// <summary>
@@ -314,7 +373,14 @@ public static class AiVersionFindingRules
         return Compare(Result, installedVersion, feed.Version, feed.Quote);
     }
 
-    private static AiVersionFinding Compare(Func<AiVersionVerdict, AiVersionReason, string?, string?, AiVersionFinding> result, string? installedVersion, string version, string? quote)
+    /// <summary>
+    /// FR-AIV-12: true when code could compare <paramref name="installedVersion"/> with an answer. When it couldn't, no answer would
+    /// help, so nothing is asked or paid for.
+    /// </summary>
+    public static bool HasComparableVersion(string? installedVersion) =>
+        !string.IsNullOrWhiteSpace(installedVersion) && VersionComparison.Compare(new(installedVersion, installedVersion)).Outcome == VersionComparisonOutcome.Equal;
+
+    internal static AiVersionFinding Compare(Func<AiVersionVerdict, AiVersionReason, string?, string?, AiVersionFinding> result, string? installedVersion, string version, string? quote)
     {
         if (string.IsNullOrWhiteSpace(installedVersion)) return result(AiVersionVerdict.Unknown, AiVersionReason.InstalledVersionMissing, version, quote);
         // ADR-038 rule 14: stable versions only, whatever is installed. The shared comparison allows a prerelease candidate when the

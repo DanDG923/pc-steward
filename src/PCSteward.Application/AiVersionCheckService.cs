@@ -25,8 +25,8 @@ public sealed record AiVersionCheckState(
 public sealed record AiVersionShadowCandidate(AiVersionCandidateApp App, string WingetVersion);
 
 /// <summary>
-/// FR-AIV-09 (ADR-038 rule 20): what the WinGet comparison can look at: how many apps WinGet knows, those of them with a page PC
-/// Steward may read (the ones that have waited longest for a result first), WinGet's version for each, and each app's newest result.
+/// FR-AIV-09 (ADR-038 rule 20): what the WinGet comparison can look at: how many apps WinGet knows, those of them whose installed
+/// version can be compared (the ones that have waited longest for a result first), WinGet's version for each, and each app's newest result.
 /// </summary>
 public sealed record AiVersionComparisonState(
     int WingetApps,
@@ -53,7 +53,7 @@ public enum AiVersionCheckBlock
     NotInThisBuild,
     NoApps,
 
-    /// <summary>FR-AIV-09: no app WinGet knows has a page PC Steward may read, so there is nothing to compare.</summary>
+    /// <summary>FR-AIV-09: no app WinGet knows has a version that could be compared, so there is nothing to compare.</summary>
     NoWingetApps,
     NotConnected,
 
@@ -72,10 +72,14 @@ public sealed record AiVersionCheckReadiness(AdvisoryAiModelProfile? Model, Advi
     /// <summary>For <see cref="AiVersionCheckBlock.SpendingRefused"/>: the rule that refuses it.</summary>
     public AdvisoryAiReservationProblem Spending { get; init; }
 
+    /// <summary>For a request over the owner's limit per request: the most one could cost and the limit, so the owner knows what to set.</summary>
+    public (MicroUsd Needed, MicroUsd Limit)? RequestCap { get; init; }
+
     /// <summary>Plain words for why nothing can be sent, or empty.</summary>
-    public string Why => Block == AiVersionCheckBlock.SpendingRefused
-        ? AdvisoryAiReservationRule.Explain(Spending) + " Nothing was sent."
-        : AiVersionCheckService.BlockText(Block);
+    public string Why => Block != AiVersionCheckBlock.SpendingRefused ? AiVersionCheckService.BlockText(Block)
+        : RequestCap is { } cap ? $"One app could cost up to {cap.Needed.ToDollarString()}, and your limit per request is {cap.Limit.ToDollarString()}. " +
+            "Most cost far less, but to run this, raise the limit per request in Settings to at least that. Nothing was sent."
+        : AdvisoryAiReservationRule.Explain(Spending) + " Nothing was sent.";
 
     public bool CanPrepare => Block == AiVersionCheckBlock.None && Model is not null && Tariff is not null;
 
@@ -98,14 +102,14 @@ public sealed record AiVersionCheckRunParts(
 
 /// <summary>
 /// FR-AIV-01–10 (ADR-038): the AI check's one service for the desktop page. Loading reads the apps' own addresses, the saved pages
-/// and the stored findings, and nothing else. A run is two owner steps: <see cref="PrepareAsync"/> fetches the pages and builds the
-/// exact requests (nothing reaches a model), and <see cref="RunAsync"/> sends exactly the preview the owner approved and saves the
+/// and the stored findings, and nothing else. A run is two owner steps: <see cref="PrepareAsync"/> builds the exact requests, opening
+/// only pages the owner saved (nothing reaches a model), and <see cref="RunAsync(AiVersionRunPreview, CancellationToken)"/> sends exactly the preview the owner approved and saves the
 /// findings. Without <see cref="AiVersionCheckRunParts"/> (every build but the Claude AI test build, for now) nothing is fetched or sent: the
 /// owner can still save pages and read stored findings.
 /// <para>
 /// The caller holds the common data gate around each call that touches the database: a read lease for
 /// <c>LoadAsync</c>, the readiness checks and the saved-page writes' callers as for other stores, and the exclusive
-/// lease for <see cref="RunAsync"/> and <see cref="RunComparisonAsync"/>, which recover interrupted ledger rows first. <see cref="PrepareAsync"/> reads nothing stored and
+/// lease for <see cref="RunAsync(AiVersionRunPreview, CancellationToken)"/> and <see cref="RunComparisonAsync(AiVersionComparisonRun, CancellationToken)"/>, which recover interrupted ledger rows first. <see cref="PrepareAsync"/> reads nothing stored and
 /// runs outside the gate, because it waits on the network.
 /// </para>
 /// </summary>
@@ -138,8 +142,8 @@ public sealed class AiVersionCheckService
     /// <summary>
     /// FR-AIV-01: the apps a run may check, from the latest scan: only those both trusted sources left with no candidate at all
     /// ("No update source"), each once, with its inventory name, publisher and version. Parts of Windows or of another app
-    /// (<see cref="InstalledAppsFilters.IsSystemComponent"/>, such as the Microsoft.UI.Xaml framework) are left out: they have
-    /// no page of their own, and Windows or the app they belong to updates them.
+    /// (<see cref="InstalledAppsFilters.IsSystemComponent"/>, such as the Microsoft.UI.Xaml framework), Microsoft Store apps and Steam
+    /// games are left out: Windows, the Store and Steam update those themselves, so a paid search would tell the owner nothing.
     /// </summary>
     public static IReadOnlyList<AiVersionCandidateApp> Candidates(IEnumerable<InventoryRow> rows, IEnumerable<UpdateIntelligenceItem> items)
     {
@@ -147,9 +151,28 @@ public sealed class AiVersionCheckService
         ArgumentNullException.ThrowIfNull(items);
         HashSet<string> eligible = new(items.Where(AiVersionLookupEligibility.IsEligible).Select(item => item.StableProductKey), StringComparer.Ordinal);
         return [.. rows
-            .Where(row => !string.IsNullOrWhiteSpace(row.StableProductKey) && eligible.Contains(row.StableProductKey) && !InstalledAppsFilters.IsSystemComponent(row))
+            .Where(row => !string.IsNullOrWhiteSpace(row.StableProductKey) && eligible.Contains(row.StableProductKey) && !InstalledAppsFilters.IsSystemComponent(row) &&
+                !IsUpdatedElsewhere(row))
             .DistinctBy(row => row.StableProductKey, StringComparer.Ordinal)
             .Select(Candidate)];
+    }
+
+    /// <summary>
+    /// True for a packaged (Microsoft Store) app and a Steam game, from what the scan recorded: the package provider, WinGet's
+    /// <c>MSIX\</c> identity, or Steam's own uninstall key name ("Steam App 292030").
+    /// </summary>
+    internal static bool IsUpdatedElsewhere(InventoryRow row)
+    {
+        static bool IsPackaged(InstallationInstance instance) => string.Equals(instance.Provider, "msix", StringComparison.OrdinalIgnoreCase) ||
+            instance.ProviderIdentity.StartsWith(@"MSIX\", StringComparison.OrdinalIgnoreCase);
+        static bool IsSteamGame(InstallationInstance instance)
+        {
+            string key = instance.ProviderIdentity[(instance.ProviderIdentity.LastIndexOf('\\') + 1)..];
+            return key.StartsWith("Steam App ", StringComparison.OrdinalIgnoreCase) && key["Steam App ".Length..].All(char.IsAsciiDigit);
+        }
+
+        return row.Instances.Any(IsSteamGame) ||
+            (row.Instances.Count == 0 ? string.Equals(row.Provider, "msix", StringComparison.OrdinalIgnoreCase) : row.Instances.All(IsPackaged));
     }
 
     /// <summary>
@@ -194,7 +217,12 @@ public sealed class AiVersionCheckService
         }
         IReadOnlyDictionary<string, string> owner = await store.GetOwnerUrlsAsync(cancellationToken).ConfigureAwait(false);
         IReadOnlyList<AiVersionFinding> findings = await store.GetLatestFindingsAsync(cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<AiVersionLookupApp> apps = AiVersionLookupApps.Build(candidates, declared ?? [], owner);
+        // Apps never asked about come first, then the oldest results, so a run that stops at its cap is continued by the next one.
+        Dictionary<string, DateTimeOffset> asked = new(StringComparer.Ordinal);
+        foreach (AiVersionFinding finding in findings.Where(finding => finding.ModelId is not null && !AiVersionReasons.WasNotAsked(finding.Reason)))
+            asked[finding.StableProductKey] = finding.CheckedAtUtc;
+        IReadOnlyList<AiVersionLookupApp> apps = [.. AiVersionLookupApps.Build(candidates, declared ?? [], owner)
+            .OrderBy(app => asked.GetValueOrDefault(app.StableProductKey, DateTimeOffset.MinValue))];
         Dictionary<string, string> names = new(StringComparer.Ordinal);
         foreach (AiVersionCandidateApp app in candidates) names.TryAdd(app.StableProductKey, app.DisplayName);
         // Only findings for apps still on the list are shown: an app that has since gained an update source, or was removed, drops out.
@@ -214,10 +242,10 @@ public sealed class AiVersionCheckService
             names.TryAdd(candidate.App.StableProductKey, candidate.App.DisplayName);
         }
         Dictionary<string, DateTimeOffset> measured = results.ToDictionary(result => result.StableProductKey, result => result.CheckedAtUtc, StringComparer.Ordinal);
-        // An app with no page would only ever be Unknown, which measures nothing, so it isn't in the sample. Apps with no result yet
+        // An app whose version can't be compared would only ever be Unknown, which measures nothing, so it isn't in the sample. Apps with no result yet
         // come first, then the oldest results, so repeated runs work through the whole sample instead of the same few apps.
         IReadOnlyList<AiVersionLookupApp> apps = [.. AiVersionLookupApps.Build([.. wingetApps.Select(candidate => candidate.App)], declared, owner)
-            .Where(app => AiVersionSourcePolicy.Choose(app.Sources) is not null)
+            .Where(app => AiVersionFindingRules.HasComparableVersion(app.InstalledVersion))
             .OrderBy(app => measured.TryGetValue(app.StableProductKey, out DateTimeOffset at) ? at : DateTimeOffset.MinValue)];
         return new(versions.Count, apps, versions, names, results);
     }
@@ -273,13 +301,18 @@ public sealed class AiVersionCheckService
         if (run is null) return AiVersionCheckReadiness.Blocked(AiVersionCheckBlock.NotInThisBuild);
         AiVersionCheckReadiness ready = new(preview.Model, preview.Tariff, AiVersionCheckBlock.None);
         if (preview.Plan.Included.Count == 0) return ready;
+        // Every request must fit the owner's limit per request: otherwise the approved run would skip some of its apps.
+        MicroUsd dearest = new(preview.Plan.Included.Max(planned => planned.WorstCase.Value));
+        AdvisoryAiLimits limits = (await run.Settings.GetSettingsAsync(cancellationToken).ConfigureAwait(false)).Limits;
         MicroUsd cheapest = new(preview.Plan.Included.Min(planned => planned.WorstCase.Value));
         AdvisoryAiReservationProblem problem = await run.Ledger.CheckReservationAsync(cheapest, run.Mode, preview.Tariff, preview.Model, utcNow(), cancellationToken).ConfigureAwait(false);
+        if (problem is AdvisoryAiReservationProblem.None or AdvisoryAiReservationProblem.AboveRequestCap && dearest > limits.RequestCap)
+            return AiVersionCheckReadiness.Refused(AdvisoryAiReservationProblem.AboveRequestCap) with { RequestCap = (dearest, limits.RequestCap) };
         return problem == AdvisoryAiReservationProblem.None ? ready : AiVersionCheckReadiness.Refused(problem);
     }
 
     /// <summary>
-    /// Fetches each app's page and builds the exact requests, priced at <paramref name="ready"/>'s tariff. Nothing reaches a model.
+    /// Builds the exact requests, opening only the pages the owner saved, priced at <paramref name="ready"/>'s tariff. Nothing reaches a model.
     /// Returns the preview and its words; approving it is the owner's next step.
     /// </summary>
     public async Task<(AiVersionRunPreview? Preview, AiVersionPreviewView? View)> PrepareAsync(AiVersionCheckState state, AiVersionCheckReadiness ready,
@@ -296,20 +329,23 @@ public sealed class AiVersionCheckService
     /// Sends exactly the approved <paramref name="preview"/> and saves a finding for every app in it. Each request is sent only at the
     /// preview's prices (a tariff confirmed since then sends nothing). The caller holds the exclusive data-operation lease.
     /// </summary>
-    public async Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, CancellationToken cancellationToken) =>
+        RunAsync(preview, null, CancellationToken.None, cancellationToken);
+
+    /// <summary>As above; <paramref name="asking"/> hears which app of how many is being asked, and <paramref name="stop"/> ends the run between two apps.</summary>
+    public async Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, Action<int, int>? asking, CancellationToken stop, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(preview);
         if (run is null) return [];
         _ = await run.Ledger.RecoverInterruptedAsync(utcNow(), CancellationToken.None).ConfigureAwait(false);
-        IReadOnlyList<AiVersionFinding> findings = await run.Workflow.RunAsync(preview, cancellationToken).ConfigureAwait(false);
-        // The findings are saved even when the owner stopped part-way: what was asked has been paid for and is evidence.
-        await store.SaveFindingsAsync(findings, CancellationToken.None).ConfigureAwait(false);
-        return findings;
+        // Each app's finding is saved before the next app is asked, and even when the owner stopped part-way: it has been paid for and is
+        // evidence. If one can't be saved the run ends there, so nothing more is spent on answers that would be lost.
+        return await run.Workflow.RunAsync(preview, new(asking, findings => store.SaveFindingsAsync(findings, CancellationToken.None), stop), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// FR-AIV-09 (ADR-038 rule 20): prepares a WinGet comparison exactly as a check is prepared, for at most one run's worth of apps
-    /// (<see cref="AiVersionRunSettings.MaximumApps"/>), so no page is fetched that the run could not use. WinGet's versions stay
+    /// (<see cref="AiVersionRunSettings.Comparison"/>), so nothing is prepared that the run could not use. WinGet's versions stay
     /// here: no request carries one. Nothing reaches a model until the owner approves the preview.
     /// </summary>
     public async Task<(AiVersionComparisonRun? Run, AiVersionPreviewView? View)> PrepareComparisonAsync(AiVersionCheckState state, AiVersionCheckReadiness ready,
@@ -318,7 +354,7 @@ public sealed class AiVersionCheckService
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(ready);
         if (run is null || !ready.CanPrepare) return (null, null);
-        AiVersionRunSettings settings = AiVersionRunSettings.Defaults;
+        AiVersionRunSettings settings = AiVersionRunSettings.Comparison;
         AiVersionLookupApp[] apps = [.. state.Comparison.Apps.Take(settings.MaximumApps)];
         AiVersionRunPreview preview = await run.Workflow.PrepareAsync(apps, ready.Model!, ready.Tariff!, settings, redaction, cancellationToken).ConfigureAwait(false);
         Dictionary<string, string> versions = apps.ToDictionary(app => app.StableProductKey, app => state.Comparison.WingetVersions[app.StableProductKey], StringComparer.Ordinal);
@@ -329,17 +365,25 @@ public sealed class AiVersionCheckService
     /// Sends exactly the approved comparison and saves each app's score against WinGet. It never saves a finding, so nothing here is
     /// shown as an app's result or as a Cyber Essentials note. The caller holds the exclusive data-operation lease.
     /// </summary>
-    public async Task<IReadOnlyList<AiVersionShadowResult>> RunComparisonAsync(AiVersionComparisonRun comparison, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<AiVersionShadowResult>> RunComparisonAsync(AiVersionComparisonRun comparison, CancellationToken cancellationToken) =>
+        RunComparisonAsync(comparison, null, CancellationToken.None, cancellationToken);
+
+    /// <summary>As above, with the same progress and stop as a check.</summary>
+    public async Task<IReadOnlyList<AiVersionShadowResult>> RunComparisonAsync(AiVersionComparisonRun comparison, Action<int, int>? asking, CancellationToken stop, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(comparison);
         if (run is null) return [];
         _ = await run.Ledger.RecoverInterruptedAsync(utcNow(), CancellationToken.None).ConfigureAwait(false);
-        IReadOnlyList<AiVersionFinding> findings = await run.Workflow.RunAsync(comparison.Preview, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<AiVersionShadowResult> results = [.. findings
-            .Select(finding => AiVersionShadowResult.Score(finding, comparison.WingetVersions[finding.StableProductKey]))
-            .OfType<AiVersionShadowResult>()];
-        // Saved even when the owner stopped part-way, as for a check: what was asked has been paid for.
-        await store.SaveShadowResultsAsync(results, CancellationToken.None).ConfigureAwait(false);
+        List<AiVersionShadowResult> results = [];
+        // Saved app by app, as for a check: what was asked has been paid for.
+        _ = await run.Workflow.RunAsync(comparison.Preview, new(asking, async findings =>
+        {
+            AiVersionShadowResult[] scored = [.. findings
+                .Select(finding => AiVersionShadowResult.Score(finding, comparison.WingetVersions[finding.StableProductKey]))
+                .OfType<AiVersionShadowResult>()];
+            await store.SaveShadowResultsAsync(scored, CancellationToken.None).ConfigureAwait(false);
+            results.AddRange(scored);
+        }, stop), cancellationToken).ConfigureAwait(false);
         return results;
     }
 
@@ -347,9 +391,9 @@ public sealed class AiVersionCheckService
     public static string BlockText(AiVersionCheckBlock block) => block switch
     {
         AiVersionCheckBlock.None => string.Empty,
-        AiVersionCheckBlock.NotInThisBuild => "This version of PC Steward doesn't ask AI about app versions yet. You can save a page for an app now; the check will use it once it's turned on.",
-        AiVersionCheckBlock.NoApps => "Every app has an update source, so there's nothing for the AI check to look at.",
-        AiVersionCheckBlock.NoWingetApps => "No app that WinGet knows names a page PC Steward may read, so there's nothing to compare.",
+        AiVersionCheckBlock.NotInThisBuild => "This version of PC Steward doesn't ask AI about app versions yet.",
+        AiVersionCheckBlock.NoApps => "There's nothing for the AI check to look at: every app has an update source, or is updated by Windows, the Microsoft Store or Steam.",
+        AiVersionCheckBlock.NoWingetApps => "WinGet knows no app here whose installed version can be compared, so there's nothing to compare.",
         AiVersionCheckBlock.NotConnected => "AI isn't connected. Connect it in Settings first.",
         AiVersionCheckBlock.NoModelWithKey => "No AI key that this check can use is saved. Add your Anthropic key in Settings first.",
         AiVersionCheckBlock.PricesNotConfirmed => "Confirm the model's current prices in Settings first. Confirmed prices last 24 hours.",

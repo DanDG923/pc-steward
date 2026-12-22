@@ -70,8 +70,8 @@ public sealed record AiVersionLookupInput(string AppName, string? Publisher, str
 }
 
 /// <summary>
-/// FR-AIV-08 (ADR-038 rule 19): one lookup request's limits. The defaults are 16,384 input tokens (the 8,192-token framing allowance included) and 1,024 output tokens (thinking counts as output), enough for
-/// the instructions, 6,000 characters of excerpts and a short JSON answer.
+/// FR-AIV-08 (ADR-038 rule 19): one lookup request's limits. The defaults are a page request's: enough for the instructions, 6,000
+/// characters of excerpts and a short JSON answer. A search request has its own (<see cref="AiVersionSearchTerms.Limits"/>).
 /// </summary>
 public sealed record AiVersionLookupLimits(int MaximumInputTokens, int MaximumOutputTokens)
 {
@@ -117,7 +117,19 @@ public sealed record AiVersionLookupRequest(
 
     public IReadOnlyList<string> Excerpts => Input.Excerpts;
 
-    /// <summary>Builds the request in the model's provider format, with no tools, no state and <c>store: false</c> (ADR-028 Q1).</summary>
+    /// <summary>FR-AIV-12: the most web searches the provider may run for this request; zero for a page request, which has no tools.</summary>
+    public int MaximumSearches { get; init; }
+
+    public bool IsSearch => MaximumSearches > 0;
+
+    /// <summary>
+    /// The ADR-029 reservation for this request at <paramref name="tariff"/>'s prices: every input and output token its limits allow
+    /// and, for a search request, the fee of every search it may run.
+    /// </summary>
+    public MicroUsd WorstCase(AdvisoryAiTariff tariff) =>
+        MicroUsd.Add(AdvisoryAiCost.Reservation(InputTokenUpperBound, Limits.MaximumOutputTokens, tariff), AdvisoryAiCost.SearchFees(MaximumSearches));
+
+    /// <summary>Builds the request in the model's provider format, with no tools, no state and <c>store: false</c> (ADR-028 Q1). A search request is built by <see cref="AiVersionSearchInput.TryBuild"/>.</summary>
     public static AiVersionRequestProblem TryBuild(string stableProductKey, AiVersionLookupInput input, AdvisoryAiModelProfile? model, AiVersionLookupLimits limits,
         MicroUsd runCap, out AiVersionLookupRequest? request)
     {

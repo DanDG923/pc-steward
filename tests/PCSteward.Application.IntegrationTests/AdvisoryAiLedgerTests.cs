@@ -553,7 +553,8 @@ public sealed class AdvisoryAiLedgerTests
     [TestCategory("FR-BUD-02")]
     public async Task AFullLedgerWithEveryValueAtItsLongestStaysWithinTheLogicalCeilingOnDisk()
     {
-        // T70-05 storage evidence for the accounting record alone: 10,000 settled rows with every text at its longest allowed length.
+        // T70-05 storage evidence for the accounting record alone: 10,000 settled rows with every text at its longest allowed
+        // length, each with the extras of a web search (FR-AIV-12).
         await using Fixture fixture = await Fixture.CreateReadyAsync();
         AdvisoryAiTariff tariff = await fixture.TariffAsync();
         long empty = fixture.BytesOnDisk();
@@ -562,8 +563,10 @@ public sealed class AdvisoryAiLedgerTests
             INSERT INTO ai_requests(request_id,period,model_id,model_profile_version,tariff_version,settings_version,input_token_bound,max_output_tokens,reservation,committed,first_live_test,state,reason,above_reservation,
                 reserved_at,claimed_at,finished_at,provider_response_id,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,total_tokens)
             SELECT printf('%08d-0000-0000-0000-000000000000', i),202611,replace(hex(zeroblob(64)),'0','m'),2147483647,1,9223372036854775807,2147483647,2147483647,
-                9223372036854775807,100,0,'Settled',replace(hex(zeroblob(32)),'0','r'),0,'2026-11-01T00:00:00.0000000Z','2026-11-01T00:00:00.0000000Z','2026-11-01T00:00:00.0000000Z',
+                9223372036854775807,395100,0,'Settled',replace(hex(zeroblob(32)),'0','r'),0,'2026-11-01T00:00:00.0000000Z','2026-11-01T00:00:00.0000000Z','2026-11-01T00:00:00.0000000Z',
                 printf('%08d', i)||substr(replace(hex(zeroblob(124)),'0','x'),1,248),50,0,0,0,50 FROM n;
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 10000)
+            INSERT INTO ai_request_extras SELECT printf('%08d-0000-0000-0000-000000000000', i),2,150000,150000 FROM n;
             PRAGMA wal_checkpoint(TRUNCATE);
             """);
         long full = fixture.BytesOnDisk();
@@ -624,6 +627,72 @@ public sealed class AdvisoryAiLedgerTests
         Assert.AreEqual(AdvisoryAiAccountingWrite.Done, await restarted.AcknowledgeReviewAsync(CancellationToken.None));
         AdvisoryAiReservationRequest again = Request(tariff, (await restarted.GetSettingsAsync(CancellationToken.None)).BindingFor(tariff), Now.AddMinutes(7), firstLiveTest);
         Assert.AreEqual(AdvisoryAiReservationProblem.LedgerNeedsReview, (await restarted.ReserveAsync(again, AdvisoryAiLimits.Defaults, mode, tariff, Model, CancellationToken.None)).Problem);
+    }
+
+    // ---- FR-AIV-12: what a web-search request used beyond its tokens ---------------------------------------------------------------
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    [TestCategory("FR-BUD-02")]
+    [DataRow("UPDATE ai_request_extras SET web_searches=0;", DisplayName = "search fee removed")]
+    [DataRow("DELETE FROM ai_request_extras;", DisplayName = "extras removed")]
+    [DataRow("UPDATE ai_requests SET committed=1880;", DisplayName = "charge lowered to its tokens alone")]
+    public async Task AWebSearchChargeIsKeptWithWhatItCoversAndCheckedOnEveryRead(string tamper)
+    {
+        await using Fixture fixture = await Fixture.CreateReadyAsync();
+        AdvisoryAiTariff tariff = await fixture.TariffAsync();
+        AdvisoryAiReservationRequest request = await fixture.ClaimedAsync(tariff, Now.AddMinutes(1));
+        AdvisoryAiExtraUse extra = new(1, 400, 50);
+        AdvisoryAiUsage usage = new(900, 0, 10, 0, 910);
+        // 1,880 for the tokens, one search at a cent, a quarter more for 400 tokens and the whole $2 rate again for 50.
+        AdvisoryAiSettlement settled = new(AdvisoryAiRequestState.Settled, new(1_880 + 10_000 + 200 + 100), AdvisoryAiUncertainReason.None, false) { Extra = extra };
+        Assert.AreEqual(AdvisoryAiLedgerWrite.Done, await fixture.Store.SettleAsync(request.RequestId, settled, usage, "resp_search", Now, CancellationToken.None));
+        Assert.AreEqual(AdvisoryAiLedgerWrite.AlreadyDone, await fixture.Store.SettleAsync(request.RequestId, settled, usage, "resp_search", Now, CancellationToken.None));
+        Assert.AreEqual("1|400|50", await fixture.ScalarAsync("SELECT web_searches||'|'||cache_write_tokens||'|'||long_cache_write_tokens FROM ai_request_extras;"));
+        AdvisoryAiSpendingSummary summary = await fixture.NewStore().GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None);
+        Assert.AreEqual(12_180, summary.Settled.Value);
+        Assert.IsFalse(summary.ReviewBlock);
+
+        await fixture.ExecuteAsync(tamper);
+        Assert.IsTrue((await fixture.Store.GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None)).ReviewBlock);
+        Assert.AreEqual(AdvisoryAiReservationProblem.LedgerNeedsReview, (await fixture.ReserveAsync(tariff, Now.AddMinutes(2))).Problem);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    [TestCategory("FR-BUD-02")]
+    public async Task ARepeatWithDifferentSearchUseIsAConflictAndAnOrdinaryRequestWritesNoExtras()
+    {
+        await using Fixture fixture = await Fixture.CreateReadyAsync();
+        AdvisoryAiTariff tariff = await fixture.TariffAsync();
+        AdvisoryAiReservationRequest request = await fixture.ClaimedAsync(tariff, Now.AddMinutes(1));
+        AdvisoryAiSettlement settled = new(AdvisoryAiRequestState.Settled, new(4_200), AdvisoryAiUncertainReason.None, false);
+        AdvisoryAiUsage usage = new(900, 0, 300, 120, 1200);
+        Assert.AreEqual(AdvisoryAiLedgerWrite.Done, await fixture.Store.SettleAsync(request.RequestId, settled, usage, "resp_one", Now, CancellationToken.None));
+        Assert.AreEqual(0L, await fixture.ScalarAsync("SELECT COUNT(*) FROM ai_request_extras;"));
+        Assert.AreEqual(AdvisoryAiLedgerWrite.Conflict, await fixture.Store.SettleAsync(request.RequestId, settled with { Extra = new(0, 1, 0) }, usage, "resp_one", Now, CancellationToken.None));
+        Assert.IsTrue((await fixture.Store.GetAccountingStateAsync(CancellationToken.None)).ReviewBlock);
+    }
+
+    [TestMethod]
+    [TestCategory("FR-AIV-12")]
+    [TestCategory("FR-BUD-03")]
+    public async Task ACompactedWebSearchChargeStillAddsUp()
+    {
+        await using Fixture fixture = await Fixture.CreateReadyAsync();
+        await fixture.ExecuteAsync("""
+            INSERT INTO ai_requests(request_id,period,model_id,model_profile_version,tariff_version,settings_version,input_token_bound,max_output_tokens,reservation,committed,first_live_test,state,reason,above_reservation,reserved_at,provider_response_id,
+                input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,total_tokens) VALUES
+            ('ffffffff-0000-0000-0000-000000000001',202410,'synthetic-model-2026-01-01',1,1,0,10,10,1000000,20100,1,'Settled','None',0,'2024-10-02T00:00:00.0000000Z','resp_test',50,0,0,0,50);
+            INSERT INTO ai_request_extras VALUES ('ffffffff-0000-0000-0000-000000000001',2,0,0);
+            """);
+        Assert.AreEqual(1, (await fixture.Store.RecoverInterruptedAsync(Now.AddMinutes(1), CancellationToken.None)).Compacted);
+        AdvisoryAiSpendingSummary summary = await fixture.Store.GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None);
+        Assert.IsFalse(summary.ReviewBlock);
+        Assert.AreEqual(20_100, summary.TestSettled.Value);
+
+        await fixture.ExecuteAsync("DELETE FROM ai_request_extras;");
+        Assert.IsTrue((await fixture.Store.GetSummaryAsync(AdvisoryAiPeriod.Of(Now), CancellationToken.None)).ReviewBlock);
     }
 
     // ---- Saved explanations -----------------------------------------------------------------------------------------------------

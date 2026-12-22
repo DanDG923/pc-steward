@@ -68,21 +68,27 @@ public static class AiVersionLookupEligibility
 }
 
 /// <summary>
-/// FR-AIV-08: one run's spending settings. The default cap is $2.00 and 20 apps. At high effort Claude Opus 5.6's worst case is
-/// about 11 cents an app (16,384 input and 2,048 output tokens, every one billed), so the default cap covers 18 apps; a typical
-/// lookup uses a fraction of that, and the host test measures it.
+/// FR-AIV-08 and FR-AIV-12: one run's spending settings. A search's worst case (about 78 cents) is far above its expected cost (10 to 20
+/// cents, an estimate the host test measures), so the cap is a running one: before each request the run stops if that request's worst
+/// case could take what the run has really been charged over <paramref name="RunCap"/>. <paramref name="Limits"/> are a page
+/// request's; a search request's are <see cref="AiVersionSearchTerms.Limits"/>.
 /// </summary>
 public sealed record AiVersionRunSettings(MicroUsd RunCap, AiVersionLookupLimits Limits, int MaximumApps)
 {
-    public static AiVersionRunSettings Defaults { get; } = new(new(2_000_000), AiVersionLookupLimits.Defaults, 20);
+    /// <summary>A check: up to $8.00 and 60 apps.</summary>
+    public static AiVersionRunSettings Defaults { get; } = new(new(8_000_000), AiVersionLookupLimits.Defaults, 60);
+
+    /// <summary>FR-AIV-09: a WinGet comparison: up to $2.50 and 10 apps.</summary>
+    public static AiVersionRunSettings Comparison { get; } = new(new(2_500_000), AiVersionLookupLimits.Defaults, 10);
 }
 
 /// <summary>One request in a run plan and its ADR-029 worst case.</summary>
 public sealed record AiVersionPlannedRequest(AiVersionLookupRequest Request, MicroUsd WorstCase);
 
 /// <summary>
-/// FR-AIV-08 (ADR-038 rules 17 and 19): what a run will send, in order, with each request's worst case and the run's. Requests that
-/// would take the run over its cap, or past its app limit, are listed as left out and are never sent.
+/// FR-AIV-08 (ADR-038 rules 17 and 19): what a run may send, in order, with each request's worst case and the most the whole run may
+/// be charged (the sum of the worst cases, or the cap when that is less). Requests past the app limit, or that could cost more than the
+/// cap alone, are left out. The run itself applies the cap to what it has really been charged (<see cref="StaysUnderCap"/>).
 /// </summary>
 public sealed record AiVersionRunPlan(IReadOnlyList<AiVersionPlannedRequest> Included, IReadOnlyList<AiVersionLookupRequest> LeftOutOverCap, MicroUsd WorstCase, MicroUsd Cap)
 {
@@ -96,18 +102,20 @@ public sealed record AiVersionRunPlan(IReadOnlyList<AiVersionPlannedRequest> Inc
         MicroUsd total = MicroUsd.Zero;
         foreach (AiVersionLookupRequest request in requests)
         {
-            MicroUsd worst = AdvisoryAiCost.Reservation(request.InputTokenUpperBound, request.Limits.MaximumOutputTokens, tariff);
-            MicroUsd next = MicroUsd.Add(total, worst);
-            if (included.Count >= settings.MaximumApps || next > settings.RunCap)
+            MicroUsd worst = request.WorstCase(tariff);
+            if (included.Count >= settings.MaximumApps || worst > settings.RunCap)
             {
                 leftOut.Add(request);
                 continue;
             }
             included.Add(new(request, worst));
-            total = next;
+            total = MicroUsd.Add(total, worst);
         }
-        return new(included, leftOut, total, settings.RunCap);
+        return new(included, leftOut, total <= settings.RunCap ? total : settings.RunCap, settings.RunCap);
     }
+
+    /// <summary>True when a run already charged <paramref name="charged"/> may send a request that could cost <paramref name="worstCase"/>.</summary>
+    public bool StaysUnderCap(MicroUsd charged, MicroUsd worstCase) => MicroUsd.Add(charged, worstCase) <= Cap;
 }
 
 /// <summary>

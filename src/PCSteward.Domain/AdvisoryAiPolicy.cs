@@ -247,7 +247,7 @@ public static class AdvisoryAiBuildPolicy
 /// build sets the MSBuild property <c>PCStewardAiFirstLiveTest=true</c>, which defines <c>PCSTEWARD_AI_FIRST_LIVE_TEST</c>; only
 /// scripts/New-AdvisoryAiFirstLiveTestBuild.ps1 sets it, and the release candidate builder refuses an assembly that carries
 /// <see cref="BuildMarkTypeName"/>. That build lists <see cref="TestModel"/> as its one reviewed model and runs in
-/// <see cref="AdvisoryAiPaidRequestMode.FirstLiveTest"/>, inside the cumulative $1 envelope. Every other build compiles the
+/// <see cref="AdvisoryAiPaidRequestMode.FirstLiveTest"/>, inside its fixed cumulative envelope. Every other build compiles the
 /// candidates as inert data that nothing offers.
 /// <para>
 /// ADR-038 "First use": the Claude variant also sets <c>PCStewardAiFirstLiveTestClaude=true</c> (the script's <c>-Claude</c>
@@ -300,7 +300,7 @@ public enum AdvisoryAiPaidRequestMode
     /// <summary>No request can reach a provider. The whole AI path works with mocks only.</summary>
     Disabled,
 
-    /// <summary>ADR-029: the separately authorized first live test, inside the cumulative $1 envelope.</summary>
+    /// <summary>ADR-029: the separately authorized first live test, inside its fixed cumulative envelope.</summary>
     FirstLiveTest,
 
     /// <summary>Ordinary use, only after the owner separately ends first-live-test mode.</summary>
