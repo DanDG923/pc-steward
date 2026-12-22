@@ -488,7 +488,7 @@ while ($true) {
     if (Test-Path -LiteralPath $DatabasePath -PathType Leaf) { $results = Read-PCStewardResults $started }
     $unfinished = @()
     if (!$results -or $results.Checked.Count -eq 0) { $unfinished += 'the check has no results yet' }
-    if (!$results -or $results.Compared.Count -eq 0) { $unfinished += 'the WinGet comparison has no results yet' }
+    if (!$results -or $results.Compared.Count -eq 0) { $unfinished += "the WinGet comparison has no results yet (if 'Compare with WinGet' is greyed out, answer n below and say so in the project thread)" }
     if (Test-PCStewardKeySaved) { $unfinished += 'your key is still saved on this PC (Settings > AI explanations > Disconnect)' }
     if ($unfinished.Count -eq 0) { break }
     Write-Host ''
