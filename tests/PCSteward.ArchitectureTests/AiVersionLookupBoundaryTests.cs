@@ -51,6 +51,8 @@ public sealed class AiVersionLookupBoundaryTests
         [
             Path.Combine(src, "PCSteward.Domain", "AiVersionFinding.cs"),
             Path.Combine(src, "PCSteward.Domain", "AiVersionLookupRun.cs"),
+            // FR-AIV-12: the web-search check's fixed terms, request and finding rules. It opens nothing and names no port.
+            Path.Combine(src, "PCSteward.Domain", "AiVersionSearch.cs"),
             Path.Combine(src, "PCSteward.Domain", "AiVersionCeRules.cs"),
             Path.Combine(src, "PCSteward.Application", "AiVersionLookupWorkflow.cs"),
             // FR-AIV-03 and FR-AIV-08: where findings are kept, and the read-back checks. Neither names a fetcher, a model or a job.
@@ -129,12 +131,12 @@ public sealed class AiVersionLookupBoundaryTests
         foreach (string forbidden in new[] { "HttpClient", "VersionPageFetcher", "AnthropicVersionLookupClient", "ReadForDispatchAsync", "UpdateJob", "ManualMapping", "ApprovedUpdateJob", "Process." })
             Assert.IsFalse(page.Contains(forbidden, StringComparison.Ordinal), forbidden);
         // A run sends only inside the exclusive data-operation lease, after the owner approved the preview.
-        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunAsync(preview, token)");
-        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunComparisonAsync(comparison, token)");
+        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunAsync(preview, Asking, stop.Token, token)");
+        StringAssert.Contains(page, "DataOperationLease.RunAsync(token => check.RunComparisonAsync(comparison, Asking, stop.Token, token)");
 
         // FR-AIV-09: the WinGet comparison saves scores only; it never saves a finding, so it can't reach the results or the CE notes.
         string service = Source("PCSteward.Application", "AiVersionCheckService.cs");
-        int comparison = service.IndexOf("RunComparisonAsync(AiVersionComparisonRun", StringComparison.Ordinal);
+        int comparison = service.IndexOf("RunComparisonAsync(AiVersionComparisonRun comparison, Action", StringComparison.Ordinal);
         Assert.IsGreaterThan(-1, comparison);
         string body = service[comparison..service.IndexOf("\n    }", comparison, StringComparison.Ordinal)];
         StringAssert.Contains(body, "SaveShadowResultsAsync(");

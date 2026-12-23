@@ -321,8 +321,9 @@ public static class AdvisoryAiSettingsPresenter
             spending.Add(new($"Spent in {month} (UTC)", summary.Settled.ToDollarString()));
             spending.Add(new("Reserved, not settled yet", summary.Outstanding.ToDollarString()));
             if (!summary.UncertainInEarlierMonths.IsZero) spending.Add(new("Uncertain, from earlier months", summary.UncertainInEarlierMonths.ToDollarString()));
+            string testTotal = snapshot.Availability.TestEnvelope.ToDollarString();
             if (snapshot.Availability.Mode == AdvisoryAiPaidRequestMode.FirstLiveTest)
-                spending.Add(new("First live test", $"{Sum(summary.TestSettled, summary.TestOutstanding).ToDollarString()} of {AdvisoryAiReservationRule.FirstLiveTestEnvelope.ToDollarString()}"));
+                spending.Add(new("First live test", $"{Sum(summary.TestSettled, summary.TestOutstanding).ToDollarString()} of {testTotal}"));
         }
         string spendingNote = $"PC Steward counts each request in the UTC month it was approved in, so its totals can differ from {provider.Name}'s invoice. A request whose cost is uncertain keeps its whole reservation.";
 
@@ -341,7 +342,7 @@ public static class AdvisoryAiSettingsPresenter
         AdvisoryAiAvailabilityState.PaidRequestsOffInThisBuild => ("Set-up only in this version",
             "You can connect and preview a request, but this version of PC Steward sends nothing: paid requests stay off until the review is finished."),
         AdvisoryAiAvailabilityState.FirstLiveTestOnly => ("First live test only",
-            $"This version allows only the first live test: at most {AdvisoryAiReservationRule.FirstLiveTestEnvelope.ToDollarString()} in total, across every request and restart."),
+            $"This version allows only the first live test: at most {availability.TestEnvelope.ToDollarString()} in total, across every request and restart."),
         _ => ("Off until you connect",
             $"You approve every request before it is sent, and each one is paid from your own {availability.Provider?.Name ?? "provider"} account.")
     };

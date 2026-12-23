@@ -76,6 +76,18 @@ public static class AiVersionAppName
         return false;
     }
 
+    /// <summary>
+    /// ADR-038 rule 15a: true when every one of <paramref name="words"/> appears somewhere in <paramref name="texts"/> (a found page's
+    /// title, quote and address). An address often joins words ("msiafterburner"), so a word inside a longer one counts there.
+    /// </summary>
+    public static bool NamesApp(IReadOnlyList<string> texts, IReadOnlyList<string> words)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        ArgumentNullException.ThrowIfNull(words);
+        string all = Fold(string.Join('\n', texts));
+        return words.Count != 0 && words.All(word => word.Length >= 4 ? all.Contains(word, StringComparison.Ordinal) : ContainsWord(all, word));
+    }
+
     private static IEnumerable<string> Words(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) yield break;

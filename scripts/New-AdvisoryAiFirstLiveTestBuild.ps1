@@ -7,7 +7,7 @@ param(
 
 # Task 71 (ADR-029; docs/review/TASK_69_AI_EVIDENCE_GPT_6_1_SOL.md §10 item 2): build the one-request AI test build on a
 # disposable GitHub-hosted runner. It is the only place that sets PCStewardAiFirstLiveTest=true, which compiles the Task 69
-# candidate in as the one reviewed model and paid requests in first-live-test mode (the cumulative $1 envelope). The output is
+# candidate in as the one reviewed model and paid requests in first-live-test mode (a fixed cumulative envelope: $1, or $10 for Claude). The output is
 # unsigned and is never a release: it has no MSI, no release check, no signing and no updater channel, and the release
 # candidate builder refuses any payload that carries its mark. The test build itself refuses app updates, the scheduled check,
 # factory reset and self-update, and says in its title that it is a test build.

@@ -164,6 +164,12 @@ public sealed record AdvisoryAiResponse(
     /// <summary>First live test: where any unknown usage key sat; set whenever <see cref="AdvisoryAiResponseDeparture.UnknownUsageField"/> is.</summary>
     public AdvisoryAiUsageFieldLocation UnknownUsageFieldLocations { get; init; }
 
+    /// <summary>FR-AIV-12: what a web-search reply used beyond its tokens. <see cref="AdvisoryAiExtraUse.None"/> for every other reply.</summary>
+    public AdvisoryAiExtraUse Extra { get; init; } = AdvisoryAiExtraUse.None;
+
+    /// <summary>FR-AIV-12: the pages the reply's own web searches returned, in order. Untrusted; empty for every other reply.</summary>
+    public IReadOnlyList<AiVersionSearchResult> SearchResults { get; init; } = [];
+
     public static AdvisoryAiResponse Malformed(AdvisoryAiMalformedReason reason) =>
         new(AdvisoryAiAnswerStatus.Malformed, AdvisoryAiIncompleteReason.None, reason, null, null, null, false, false);
 }

@@ -13,7 +13,7 @@
 
 - Windows 11 x64, local-first, account-free MVP.
 - No drivers, firmware, Windows Update, registry cleaning, generic optimisation, arbitrary website search, download portals, mirrors, or unrestricted installer URLs.
-- Exception (ADR-038, accepted 2026-12-10): the owner-started AI version check may fetch one vendor page per app, only from a URL the owner saved or the app's own `URLUpdateInfo`/`URLInfoAbout`, under ADR-038 rules 3-8. Nothing is searched, no model-supplied URL is fetched, and a finding is never actionable.
+- Exception (ADR-038, accepted 2026-12-10; revision 5, owner's choice 2026-12-22): the owner-started AI version check may ask Claude to search the web for an app's latest version with Anthropic's web search tool, under ADR-038 rules 13a, 15a and 19a, and may fetch one page per app that the owner saved, under rules 3-8. PC Steward itself runs no search, never opens a page from a search, a model or an installer, and a finding is never actionable.
 - WinGet is the only actionable update provider in the core MVP.
 - Never use `Win32_Product`.
 - Never execute a command string, executable path, package ID, or arguments obtained blindly from remote metadata or the database.

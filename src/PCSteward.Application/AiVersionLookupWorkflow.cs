@@ -60,6 +60,12 @@ public sealed record AiVersionModelReply(AiVersionModelOutcome Outcome, string? 
     /// <summary>Output tokens the provider reported (thinking included), when its usage could be trusted (outside review item 5).</summary>
     public long? OutputTokens { get; init; }
 
+    /// <summary>What the spending ledger holds for this request: its real cost, or its whole reservation when that isn't known. Zero when nothing was sent.</summary>
+    public MicroUsd Charged { get; init; } = MicroUsd.Zero;
+
+    /// <summary>FR-AIV-12: for a search request, the pages its web searches returned.</summary>
+    public IReadOnlyList<AiVersionSearchResult> SearchResults { get; init; } = [];
+
     /// <summary>For <see cref="AiVersionModelOutcome.NotSent"/>: why, so the owner is told instead of only "Not sent".</summary>
     public AiVersionReason NotSentReason { get; init; } = AiVersionReason.ModelNotAsked;
 
@@ -114,6 +120,12 @@ public sealed record AiVersionRunPreview(
     IReadOnlyList<AiVersionFinding> SettledWithoutModel)
 {
     /// <summary>
+    /// FR-AIV-12: apps whose search request would be word for word another's (one app installed twice), by the app that is asked about.
+    /// They are never sent; each gets its own finding from the same answer.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> SameSearch { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>
     /// Outside review item 13: one short line per app that will be sent (name as sent, page host, how many excerpts, the request's
     /// size and worst case), so a run of 20 apps can be reviewed at a glance. Each line's exact bytes stay in <see cref="Plan"/>,
     /// shown when the owner expands it; approving still approves those bytes.
@@ -124,22 +136,34 @@ public sealed record AiVersionRunPreview(
             planned.Request.StableProductKey,
             planned.Request.Input.AppName,
             planned.Request.Input.PageHost,
-            Pages[planned.Request.StableProductKey].Source.Origin,
-            Pages[planned.Request.StableProductKey].Source.QueryRemoved,
+            planned.Request.IsSearch ? AiVersionSourceOrigin.WebSearch : Pages[planned.Request.StableProductKey].Source.Origin,
+            !planned.Request.IsSearch && Pages[planned.Request.StableProductKey].Source.QueryRemoved,
             planned.Request.Excerpts.Count,
             planned.Request.Body.Length,
             planned.WorstCase)),
     ];
 }
 
-/// <summary>One app's line in the run preview's summary (outside review item 13).</summary>
+/// <summary>
+/// One app's line in the run preview's summary (outside review item 13). For a search, <paramref name="PageHost"/> is the app's own
+/// website as sent with the question, or empty.
+/// </summary>
 public sealed record AiVersionPreviewLine(string StableProductKey, string AppNameAsSent, string PageHost, AiVersionSourceOrigin Origin, bool QueryRemoved,
     int ExcerptCount, int BodyBytes, MicroUsd WorstCase);
 
 /// <summary>
-/// FR-AIV-01 to FR-AIV-08 (ADR-038): one run of the AI page check, in the only order the design allows. <see cref="PrepareAsync"/>
-/// chooses each eligible app's source, fetches the page, removes hidden content, refuses pages with text aimed at AI or with no
-/// version, builds each exact request and plans the run under its cap. Nothing reaches a model there. <see cref="RunAsync"/> then
+/// What the caller of a run may hear and do while it goes on: <paramref name="Asking"/> says which request is being sent (from one) and of
+/// how many; <paramref name="Decided"/> gets each app's findings as soon as they are decided, so what was paid for is kept even if the app
+/// closes part-way; and <paramref name="Stop"/> ends the run before its next request. A request already sent is always waited for, because
+/// Anthropic charges for it whether or not anyone reads the answer.
+/// </summary>
+public sealed record AiVersionRunWatch(Action<int, int>? Asking, Func<IReadOnlyList<AiVersionFinding>, Task>? Decided, CancellationToken Stop);
+
+/// <summary>
+/// FR-AIV-01 to FR-AIV-08 and FR-AIV-12 (ADR-038): one run of the AI version check, in the only order the design allows.
+/// <see cref="PrepareAsync"/> builds a web-search request for each eligible app and opens no page, except for an app the owner saved
+/// a page for: there it fetches that page, removes hidden content, refuses pages with text aimed at AI or with no
+/// version, builds each exact request and plans the run under its cap. Nothing reaches a model there. <see cref="RunAsync(AiVersionRunPreview, CancellationToken)"/> then
 /// sends exactly the approved requests, reads each answer strictly and decides every finding in code. Every app ends with a finding;
 /// Unknown is the default whenever anything is in doubt, and no finding is ever actionable.
 /// </summary>
@@ -176,6 +200,8 @@ public sealed class AiVersionLookupWorkflow
         List<AiVersionLookupRequest> requests = [];
         Dictionary<string, AiVersionPageEvidence> evidence = new(StringComparer.Ordinal);
         Dictionary<string, string?> installed = new(StringComparer.Ordinal);
+        Dictionary<string, string> searches = new(StringComparer.Ordinal);
+        Dictionary<string, List<string>> same = new(StringComparer.Ordinal);
         foreach (AiVersionLookupApp app in apps.DistinctBy(app => app.StableProductKey, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -188,12 +214,33 @@ public sealed class AiVersionLookupWorkflow
                     HttpStatus = page.HttpStatus, PageSha256 = page.Sha256Hex
                 };
 
-            if (app.Sources.Count == 0)
+            if (!app.Sources.Any(candidate => candidate.Origin == AiVersionSourceOrigin.OwnerSaved))
             {
-                settled.Add(Unknown(AiVersionReason.NoSource));
+                // Without an installed version to compare with, no answer could help, so none is paid for.
+                if (!AiVersionFindingRules.HasComparableVersion(app.InstalledVersion))
+                {
+                    settled.Add(Unknown(string.IsNullOrWhiteSpace(app.InstalledVersion) ? AiVersionReason.InstalledVersionMissing : AiVersionReason.VersionNotComparable));
+                    continue;
+                }
+                // FR-AIV-12: the app's own address only tells Claude who the maker is. PC Steward doesn't open it.
+                if (AiVersionSearchInput.Create(app.DisplayName, app.Publisher, AiVersionSourcePolicy.Choose(app.Sources)?.Url, redaction) is not AiVersionLookupInput question ||
+                    AiVersionSearchInput.TryBuild(app.StableProductKey, question, chosenModel, AiVersionSearchTerms.Limits, out AiVersionLookupRequest? search) != AiVersionRequestProblem.None ||
+                    search is null)
+                {
+                    settled.Add(Unknown(AiVersionReason.RequestNotBuilt));
+                    continue;
+                }
+                if (searches.TryGetValue(search.BodyText, out string? asked))
+                {
+                    if (!same.TryGetValue(asked, out List<string>? others)) same[asked] = others = [];
+                    others.Add(app.StableProductKey);
+                    continue;
+                }
+                searches[search.BodyText] = app.StableProductKey;
+                requests.Add(search);
                 continue;
             }
-            if (AiVersionSourcePolicy.Choose(app.Sources) is not AiVersionSource source)
+            if (AiVersionSourcePolicy.Choose(app.Sources.Where(candidate => candidate.Origin == AiVersionSourceOrigin.OwnerSaved)) is not AiVersionSource source)
             {
                 settled.Add(Unknown(AiVersionReason.SourceRefused));
                 continue;
@@ -246,6 +293,12 @@ public sealed class AiVersionLookupWorkflow
         AiVersionRunPlan plan = AiVersionRunPlan.Create(requests, tariff, settings);
         foreach (AiVersionLookupRequest leftOut in plan.LeftOutOverCap)
         {
+            if (leftOut.IsSearch)
+            {
+                foreach (string key in (string[])[leftOut.StableProductKey, .. same.GetValueOrDefault(leftOut.StableProductKey, [])])
+                    settled.Add(AiVersionFinding.UnknownFor(key, AiVersionReason.OverRunCap, installed[key], utcNow()));
+                continue;
+            }
             AiVersionPageEvidence page = evidence[leftOut.StableProductKey];
             settled.Add(AiVersionFinding.UnknownFor(leftOut.StableProductKey, AiVersionReason.OverRunCap, installed[leftOut.StableProductKey], utcNow()) with
             {
@@ -253,53 +306,106 @@ public sealed class AiVersionLookupWorkflow
                 HttpStatus = page.HttpStatus, PageSha256 = page.Sha256Hex
             });
         }
-        return new(chosenModel, tariff, plan, evidence, installed, settled);
+        HashSet<string> sent = new(plan.Included.Select(planned => planned.Request.StableProductKey), StringComparer.Ordinal);
+        return new(chosenModel, tariff, plan, evidence, installed, settled)
+        {
+            SameSearch = same.Where(pair => sent.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value, StringComparer.Ordinal),
+        };
     }
 
     /// <summary>
     /// Sends exactly the requests in the approved <paramref name="preview"/>, one at a time, and returns a finding for every app in
-    /// it. Cancelling stops before the next request; apps not asked end as Unknown (<see cref="AiVersionReason.ModelNotAsked"/>).
+    /// it. Before each one it checks that the request's worst case still fits the run's cap beside what the run has been charged so
+    /// far; once one doesn't, the rest end as <see cref="AiVersionReason.OverRunCap"/>. Cancelling stops before the next request; apps not asked end as Unknown (<see cref="AiVersionReason.ModelNotAsked"/>).
     /// </summary>
-    public async Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, CancellationToken cancellationToken) =>
+        RunAsync(preview, null, cancellationToken);
+
+    /// <summary>As above. <paramref name="watch"/> hears each app's findings as soon as they are decided, and can stop the run between two apps.</summary>
+    public async Task<IReadOnlyList<AiVersionFinding>> RunAsync(AiVersionRunPreview preview, AiVersionRunWatch? watch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(preview);
         List<AiVersionFinding> findings = [.. preview.SettledWithoutModel];
+        int told = 0, asking = 0;
+        async Task TellAsync()
+        {
+            if (watch?.Decided is { } decided && findings.Count > told) await decided([.. findings.Skip(told)]).ConfigureAwait(false);
+            told = findings.Count;
+        }
+
+        await TellAsync().ConfigureAwait(false);
+        MicroUsd charged = MicroUsd.Zero;
         foreach (AiVersionPlannedRequest planned in preview.Plan.Included)
         {
+            await TellAsync().ConfigureAwait(false);
+            asking++;
             AiVersionLookupRequest request = planned.Request;
-            AiVersionPageEvidence page = preview.Pages[request.StableProductKey];
+            AiVersionPageEvidence? page = preview.Pages.GetValueOrDefault(request.StableProductKey);
             string? installedVersion = preview.InstalledVersions[request.StableProductKey];
-            AiVersionFinding NotAnswered(AiVersionReason reason) => AiVersionFinding.UnknownFor(request.StableProductKey, reason, installedVersion, utcNow()) with
+            AiVersionFinding NotAnswered(AiVersionReason reason)
             {
-                SourceOrigin = page.Source.Origin, RequestedUrl = page.Source.Url, FinalUrl = page.FinalUrl, FetchedAtUtc = page.FetchedAtUtc,
-                HttpStatus = page.HttpStatus, PageSha256 = page.Sha256Hex, ModelId = request.Model.ModelId
-            };
+                AiVersionFinding unknown = AiVersionFinding.UnknownFor(request.StableProductKey, reason, installedVersion, utcNow()) with { ModelId = request.Model.ModelId };
+                return page is null
+                    ? unknown with { SourceOrigin = AiVersionSourceOrigin.WebSearch }
+                    : unknown with
+                    {
+                        SourceOrigin = page.Source.Origin, RequestedUrl = page.Source.Url, FinalUrl = page.FinalUrl, FetchedAtUtc = page.FetchedAtUtc,
+                        HttpStatus = page.HttpStatus, PageSha256 = page.Sha256Hex
+                    };
+            }
+            // One answer can be about more than one installed copy; each copy is compared with its own version.
+            void Add(AiVersionFinding finding)
+            {
+                findings.Add(finding);
+                foreach (string other in preview.SameSearch.GetValueOrDefault(request.StableProductKey, []))
+                    findings.Add(finding with { StableProductKey = other, InstalledVersion = preview.InstalledVersions[other] });
+            }
 
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested || watch is { Stop.IsCancellationRequested: true })
             {
-                findings.Add(NotAnswered(AiVersionReason.ModelNotAsked));
+                Add(NotAnswered(AiVersionReason.ModelNotAsked));
+                continue;
+            }
+            if (!preview.Plan.StaysUnderCap(charged, planned.WorstCase))
+            {
+                Add(NotAnswered(AiVersionReason.OverRunCap));
                 continue;
             }
             AiVersionModelReply reply;
+            watch?.Asking?.Invoke(asking, preview.Plan.Included.Count);
             try
             {
                 reply = await model.AskAsync(request, new(preview.Tariff, planned.WorstCase), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                findings.Add(NotAnswered(AiVersionReason.ModelNotAsked));
+                Add(NotAnswered(AiVersionReason.ModelNotAsked));
+                continue;
+            }
+            charged = MicroUsd.Add(charged, reply.Charged);
+            if (page is null && reply.Outcome == AiVersionModelOutcome.Answered)
+            {
+                AiVersionAnswer answer = AiVersionAnswerReader.ReadSearch(reply.AnswerText);
+                foreach (string key in (string[])[request.StableProductKey, .. preview.SameSearch.GetValueOrDefault(request.StableProductKey, [])])
+                {
+                    findings.Add(AiVersionSearchFindings.Decide(request, preview.InstalledVersions[key], answer, reply.SearchResults, utcNow()) with
+                    {
+                        StableProductKey = key, ModelOutputTokens = reply.OutputTokens
+                    });
+                }
                 continue;
             }
             AiVersionFinding finding = reply.Outcome switch
             {
-                AiVersionModelOutcome.Answered => AiVersionFindingRules.Decide(request, installedVersion, page, AiVersionAnswerReader.Read(reply.AnswerText), utcNow()),
+                AiVersionModelOutcome.Answered when page is not null => AiVersionFindingRules.Decide(request, installedVersion, page, AiVersionAnswerReader.Read(reply.AnswerText), utcNow()),
                 AiVersionModelOutcome.NoUsableAnswer => NotAnswered(AiVersionReason.AnswerMalformed),
                 AiVersionModelOutcome.RanOutOfOutput => NotAnswered(AiVersionReason.OutputLimitReached),
                 AiVersionModelOutcome.NotSent => NotAnswered(reply.NotSentReason),
                 _ => NotAnswered(AiVersionReason.ModelCallFailed),
             };
-            findings.Add(finding with { ModelOutputTokens = reply.OutputTokens });
+            Add(finding with { ModelOutputTokens = reply.OutputTokens });
         }
+        await TellAsync().ConfigureAwait(false);
         return findings;
     }
 }

@@ -13,7 +13,7 @@ public enum AdvisoryAiAvailabilityState
     /// <summary>A reviewed model exists but this build's policy keeps paid requests off: set-up and previews work, nothing is sent.</summary>
     PaidRequestsOffInThisBuild,
 
-    /// <summary>ADR-029 D5: only the separately approved first live test, inside its cumulative $1 envelope.</summary>
+    /// <summary>ADR-029 D5: only the separately approved first live test, inside its fixed cumulative envelope.</summary>
     FirstLiveTestOnly,
 
     Available
@@ -46,6 +46,9 @@ public sealed record AdvisoryAiAvailability(AdvisoryAiAvailabilityState State, A
 
     /// <summary>Connecting, limits and prices are offered only when there is a reviewed model to use them with.</summary>
     public bool CanSetUp => Model is not null && Provider is not null;
+
+    /// <summary>The first live test's fixed total for this build's provider (ADR-029 D5).</summary>
+    public MicroUsd TestEnvelope => Provider is null ? AdvisoryAiReservationRule.FirstLiveTestEnvelope : AdvisoryAiReservationRule.TestEnvelopeFor(Provider.Id);
 }
 
 /// <summary>ADR-029 "missing accounting continuity": the owner's answer to the first-connection question.</summary>

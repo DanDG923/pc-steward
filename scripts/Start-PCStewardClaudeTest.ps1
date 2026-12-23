@@ -44,20 +44,26 @@ $credentialTarget = 'PCSteward/Anthropic/ApiKey.v1'
 $pricingPage = 'https://platform.claude.com/docs/en/about-claude/pricing'
 $keysPage = 'https://platform.claude.com/settings/keys'
 # Amounts are in millionths of a dollar, as the database stores them.
-$envelope = 1000000
-$worstCasePerApp = 110000
+$envelope = 10000000
+# The most one app can cost at the prices the owner confirms: 150,000 tokens in, 8,192 out and two web searches.
+$worstCasePerApp = 783840
+$outputLimit = 8192
 # AiVersionReason, AiVersionVerdict and AiVersionShadowOutcome, by their stored numbers (a test keeps these the same as the app's).
-$reasonNames = @('None', 'NoSource', 'SourceRefused', 'FetchFailed', 'ContentNotText', 'PageTooLarge', 'PageHasTextAimedAtAi', 'NoVersionOnPage', 'RequestNotBuilt', 'OverRunCap', 'ModelNotAsked', 'ModelCallFailed', 'ModelSaidUnknown', 'AnswerMalformed', 'QuoteNotOnPage', 'VersionNotInQuote', 'PrereleaseOnly', 'VersionNotComparable', 'PageVersionOlderThanInstalled', 'InstalledVersionMissing', 'NotEligible', 'VersionNotNextToAppName', 'AppNameNotCheckable', 'FeedHasNoStableVersion', 'OutputLimitReached', 'SpendingPaused', 'AboveSpendingLimit', 'TestAllowanceUsed', 'ApprovalOutdated', 'KeyNotRead')
+$reasonNames = @('None', 'NoSource', 'SourceRefused', 'FetchFailed', 'ContentNotText', 'PageTooLarge', 'PageHasTextAimedAtAi', 'NoVersionOnPage', 'RequestNotBuilt', 'OverRunCap', 'ModelNotAsked', 'ModelCallFailed', 'ModelSaidUnknown', 'AnswerMalformed', 'QuoteNotOnPage', 'VersionNotInQuote', 'PrereleaseOnly', 'VersionNotComparable', 'PageVersionOlderThanInstalled', 'InstalledVersionMissing', 'NotEligible', 'VersionNotNextToAppName', 'AppNameNotCheckable', 'FeedHasNoStableVersion', 'OutputLimitReached', 'SpendingPaused', 'AboveSpendingLimit', 'TestAllowanceUsed', 'ApprovalOutdated', 'KeyNotRead', 'SearchFoundNothing', 'SourceNotInSearch', 'SearchPageNotAboutApp')
 $verdictNames = @('Unknown', 'NewerVersionFound', 'MatchesVendorPage')
 $outcomeNames = @('Agrees', 'Disagrees', 'Unknown')
 # Plain words for the reasons seen most; any other reason is written by its name.
 $reasonWords = @{
-    NoSource = 'the app names no web page'; SourceRefused = "the app's page isn't one PC Steward may read"; FetchFailed = "the app's page couldn't be read"
-    NoVersionOnPage = "the app's page shows no version"; OverRunCap = "over the run's cap"; ModelNotAsked = 'not sent to Claude: the check stopped first'
-    ModelCallFailed = "Claude couldn't be reached"; ModelSaidUnknown = "Claude couldn't tell"; OutputLimitReached = 'Claude ran out of output'
+    SourceRefused = "the page you saved isn't one PC Steward may read"; FetchFailed = "the page you saved couldn't be read"
+    NoVersionOnPage = "the page you saved shows no version"; OverRunCap = 'not reached: the run stopped at its limit'; ModelNotAsked = 'not sent to Claude: the check stopped first'
+    ModelCallFailed = "Claude couldn't be reached"; ModelSaidUnknown = "Claude couldn't find a clear answer"; OutputLimitReached = 'Claude ran out of output'
     SpendingPaused = 'not sent to Claude: paid requests are paused'; AboveSpendingLimit = 'not sent to Claude: over a spending limit'
-    TestAllowanceUsed = 'not sent to Claude: the $1 test allowance'; ApprovalOutdated = 'not sent to Claude: settings or prices changed after approval'
-    KeyNotRead = "not sent to Claude: the saved key couldn't be read"
+    TestAllowanceUsed = 'not sent to Claude: the test allowance'; ApprovalOutdated = 'not sent to Claude: settings or prices changed after approval'
+    KeyNotRead = "not sent to Claude: the saved key couldn't be read"; SearchFoundNothing = "Claude's search found no page"
+    SourceNotInSearch = "Claude named a page its search didn't return"; SearchPageNotAboutApp = "the page Claude found doesn't name the app"
+    AnswerMalformed = "Claude's answer didn't follow the rules"; InstalledVersionMissing = "Windows doesn't record the installed version"
+    VersionNotComparable = "the versions can't be compared"; PageVersionOlderThanInstalled = 'the version found is older than the one installed'
+    VersionNotInQuote = "the version isn't in Claude's quote"; PrereleaseOnly = 'only a test version was found'; AppNameNotCheckable = "the app's name is too general to check"
 }
 
 $invariant = [Globalization.CultureInfo]::InvariantCulture
@@ -240,16 +246,19 @@ function Read-PCStewardResults([DateTimeOffset]$Since) {
         $names = @{}
         foreach ($product in Read-PCStewardRows $copy 'SELECT stable_key, display_name FROM canonical_products' @('key', 'name')) { $names[[string]$product.key] = [string]$product.name }
         $tables = @(Read-PCStewardRows $copy "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_version_findings','ai_version_shadow_results')" @('name'))
+        $extras = @(Read-PCStewardRows $copy "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_request_extras'" @('name')).Count -eq 1
         $checked = [ordered]@{}; $compared = [ordered]@{}
         if ($tables.Count -eq 2) {
-            foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,verdict,reason,installed_version,page_version,quote,output_tokens,checked_at FROM ai_version_findings ORDER BY id' @('key', 'verdict', 'reason', 'installed', 'page', 'quote', 'tokens', 'at')) {
+            foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,verdict,reason,installed_version,page_version,quote,final_url,output_tokens,checked_at FROM ai_version_findings ORDER BY id' @('key', 'verdict', 'reason', 'installed', 'page', 'quote', 'url', 'tokens', 'at')) {
                 if (& $recent $row.at) { $checked[[string]$row.key] = $row }
             }
             foreach ($row in Read-PCStewardRows $copy 'SELECT stable_product_key,winget_version,outcome,verdict,reason,page_version,output_tokens,checked_at FROM ai_version_shadow_results ORDER BY id' @('key', 'winget', 'outcome', 'verdict', 'reason', 'page', 'tokens', 'at')) {
                 if (& $recent $row.at) { $compared[[string]$row.key] = $row }
             }
         }
-        $requests = @(Read-PCStewardRows $copy "SELECT state,reason,committed,output_tokens,reserved_at FROM ai_requests WHERE model_id='$model' ORDER BY reserved_at" @('state', 'reason', 'committed', 'tokens', 'at') | Where-Object { & $recent $_.at })
+        $searched = '0'
+        if ($extras) { $searched = '(SELECT COALESCE(SUM(web_searches),0) FROM ai_request_extras x WHERE x.request_id=r.request_id)' }
+        $requests = @(Read-PCStewardRows $copy "SELECT state,reason,committed,input_tokens,output_tokens,reserved_at,$searched FROM ai_requests r WHERE model_id='$model' ORDER BY reserved_at" @('state', 'reason', 'committed', 'read', 'tokens', 'at', 'searches') | Where-Object { & $recent $_.at })
         foreach ($row in @($checked.Values) + @($compared.Values)) {
             $name = $names[[string]$row.key]
             if (!$name) { $name = [string]$row.key }
@@ -259,13 +268,25 @@ function Read-PCStewardResults([DateTimeOffset]$Since) {
     }
 }
 
+function Format-PCStewardRange([long[]]$Values, [string]$Note) {
+    if ($Values.Count -eq 0) { return 'none reported' }
+    $measure = $Values | Measure-Object -Minimum -Maximum -Average
+    return "lowest $($measure.Minimum), average $([Math]::Round($measure.Average)), highest $($measure.Maximum)$Note"
+}
+# The site a version was read from: its name only, as text.
+function Get-PCStewardSite($Url) {
+    $site = $null
+    if (![Uri]::TryCreate([string]$Url, [UriKind]::Absolute, [ref]$site)) { return '' }
+    return (Format-PCStewardText $site.Host 80)
+}
+
 # Writes the record: what Claude found, app by app, and why it couldn't tell for the rest. Returns its path.
 function Write-PCStewardRecord($Results, $Build) {
     $newer = @(); $current = @(); $why = @{}; $outOfOutput = 0
     foreach ($item in @($Results.Checked | Sort-Object { $_.name })) {
         $reason = Get-PCStewardName $reasonNames $item.reason; $verdict = Get-PCStewardName $verdictNames $item.verdict
         if ($reason -ceq 'OutputLimitReached') { $outOfOutput++ }
-        $row = '| ' + (@($item.name, (Format-PCStewardText $item.installed 40), (Format-PCStewardText $item.page 40), (Format-PCStewardText $item.quote), (Format-PCStewardText $item.tokens)) -join ' | ') + ' |'
+        $row = '| ' + (@($item.name, (Format-PCStewardText $item.installed 40), (Format-PCStewardText $item.page 40), (Get-PCStewardSite $item.url), (Format-PCStewardText $item.quote), (Format-PCStewardText $item.tokens)) -join ' | ') + ' |'
         if ($verdict -ceq 'NewerVersionFound') { $newer += $row }
         elseif ($verdict -ceq 'MatchesVendorPage') { $current += $row }
         else {
@@ -293,15 +314,15 @@ function Write-PCStewardRecord($Results, $Build) {
     if ($after.Review) { $paused = 'yes' }
     $spending = 'not read'
     if ($after.Version -ge $databaseVersion) { $spending = "per request $(Format-PCStewardDollars $after.Cap), per month $(Format-PCStewardDollars $after.Month), test used $(Format-PCStewardDollars $after.TestUsed) of $(Format-PCStewardDollars $envelope), earlier use $($after.Continuity), paused for review $paused" }
-    $cost = [long]0; $tokens = @()
+    $cost = [long]0; $dearest = [long]0; $searches = [long]0; $tokens = @(); $read = @()
     foreach ($request in $Results.Requests) {
-        $cost += [long]$request.committed
+        $cost += [long]$request.committed; $searches += [long]$request.searches
+        if ([long]$request.committed -gt $dearest) { $dearest = [long]$request.committed }
         if ($null -ne $request.tokens) { $tokens += [long]$request.tokens }
+        if ($null -ne $request.read) { $read += [long]$request.read }
     }
     $states = @($Results.Requests | Group-Object { "$($_.state)" } | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '
     if (!$states) { $states = 'none' }
-    $tokenLine = 'none reported'
-    if ($tokens.Count -gt 0) { $measure = $tokens | Measure-Object -Minimum -Maximum -Average; $tokenLine = "lowest $($measure.Minimum), average $([Math]::Round($measure.Average)), highest $($measure.Maximum) (the limit is 2048, thinking included)" }
     $lines = @(
         '# Claude version check: test results', '',
         "- Written: $((Get-Date).ToString('yyyy-MM-dd HH:mm', $invariant))",
@@ -311,11 +332,13 @@ function Write-PCStewardRecord($Results, $Build) {
         "- Couldn't tell: $cannotTell",
         "- WinGet comparison: agree $($shadow.Agrees), disagree $($shadow.Disagrees), unknown $($shadow.Unknown)",
         "- Ran out of output: $outOfOutput",
-        "- Output tokens per request: $tokenLine",
+        "- Input tokens per request: $(Format-PCStewardRange $read '')",
+        "- Output tokens per request: $(Format-PCStewardRange $tokens " (the limit is $outputLimit, thinking included)")",
         "- Requests to Claude: $($Results.Requests.Count) ($states)",
-        "- Cost as PC Steward counts it: $(Format-PCStewardDollars $cost)",
+        "- Web searches: $searches",
+        "- Cost as PC Steward counts it: $(Format-PCStewardDollars $cost), dearest request $(Format-PCStewardDollars $dearest)",
         "- Spending rules after the test: $spending")
-    $header = @('| App | Installed | Latest found | Quote | Output tokens |', '|---|---|---|---|---|')
+    $header = @('| App | Installed | Latest found | Found on | Quote | Output tokens |', '|---|---|---|---|---|---|')
     if ($newer.Count -gt 0) { $lines += @('', '## New version available', '') + $header + $newer }
     if ($current.Count -gt 0) { $lines += @('', '## Up to date', '') + $header + $current }
     if ($whyLines.Count -gt 0) { $lines += @('', "## Couldn't tell", '') + $whyLines }
@@ -351,9 +374,9 @@ if ($state) {
     if ($state.Version -lt $databaseVersion) { throw "PC Steward's database is version $($state.Version), and the test build uses $databaseVersion. Update your installed PC Steward to 0.1.22 and open it once, then run this again. Nothing was changed." }
     $left = $envelope - $state.TestUsed
     Write-Host "Test allowance left: $(Format-PCStewardDollars $left) of $(Format-PCStewardDollars $envelope)."
-    if ($left -lt $worstCasePerApp) { throw 'Too little of the $1 test allowance is left for even one app. Nothing was changed.' }
+    if ($left -lt $worstCasePerApp) { throw 'Too little of the test allowance is left for even one app. Nothing was changed.' }
     if ($state.Continuity -cin @('PriorUseUnknown', 'FreshPeriodConfirmed')) { throw 'PC Steward has recorded that earlier AI spending on this PC may be unknown, which keeps the live test closed (ADR-029). Nothing was changed.' }
-    if ($state.Cap -lt $worstCasePerApp -or $state.Month -lt $envelope) { $todo += "Change limits: set 'per request' to 0.25 and the monthly budget to 5. They are $(Format-PCStewardDollars $state.Cap) and $(Format-PCStewardDollars $state.Month) now, which would stop the test." }
+    if ($state.Cap -lt $worstCasePerApp -or $state.Month -lt $envelope) { $todo += "Change limits: set 'per request' to 1 and the monthly budget to 10 or more, or PC Steward refuses the check. One app can cost up to $(Format-PCStewardDollars $worstCasePerApp), though most should cost far less. They are $(Format-PCStewardDollars $state.Cap) and $(Format-PCStewardDollars $state.Month) now." }
     if ($state.Review) { $todo += "Settings shows a pause from an earlier test. Read it, and choose 'I've reviewed this' only if it is the one you know about." }
     if ($state.Continuity -ceq 'DeclaredNoPriorUse' -and $state.LastAccepted -and $state.LastAccepted.Substring(0, 7) -cne [DateTime]::UtcNow.ToString('yyyy-MM', $invariant)) { $todo += 'Confirm the new month when Settings asks.' }
 }
@@ -445,7 +468,7 @@ $steps += $todo
 $steps += @(
     "Confirm prices: 4.00 input, 0.20 cached input, 20.00 output. Check them against $pricingPage, then tick the box.",
     'Updates: Check for updates, and wait for it to finish.',
-    "Cyber Essentials: Check this PC. Then, under 'Check apps with AI', Prepare a check. Read what would be sent, then 'Send these to Claude'.",
+    "Cyber Essentials: Check this PC. Then, under 'Check apps with AI', Prepare a check. Read what would be sent and the most it can cost, then 'Send these to Claude'. Claude searches the web for each app, so this can take a while. No page opens.",
     "Under 'How accurate is it?', Compare with WinGet. Read it, then 'Send these to Claude'.",
     'Settings > AI explanations > Disconnect, which removes your key. Then close PC Steward.')
 Write-Host ''

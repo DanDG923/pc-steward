@@ -26,7 +26,14 @@ public sealed class ClaudeHostTestScriptTests
         Assert.AreEqual(List<AiVersionReason>(), Regex.Match(script, @"\$reasonNames = @\((.*?)\)").Groups[1].Value);
         Assert.AreEqual(List<AiVersionVerdict>(), Regex.Match(script, @"\$verdictNames = @\((.*?)\)").Groups[1].Value);
         Assert.AreEqual(List<AiVersionShadowOutcome>(), Regex.Match(script, @"\$outcomeNames = @\((.*?)\)").Groups[1].Value);
-        StringAssert.Contains(script, "$envelope = " + AdvisoryAiReservationRule.FirstLiveTestEnvelope.Value.ToString(CultureInfo.InvariantCulture) + "\n");
+        StringAssert.Contains(script, "$envelope = " + AdvisoryAiReservationRule.TestEnvelopeFor(AdvisoryAiProviderId.Anthropic).Value.ToString(CultureInfo.InvariantCulture) + "\n");
+        // FR-AIV-12: one search's worst case at the prices the script asks the owner to confirm.
+        AdvisoryAiTariff prices = new(1, AiVersionLookupModels.DefaultModelId, "standard", new(4_000_000), new(200_000), new(20_000_000), DateTimeOffset.UtcNow);
+        AiVersionLookupInput input = AiVersionSearchInput.Create("Example Viewer", null, null, null)!;
+        Assert.AreEqual(AiVersionRequestProblem.None, AiVersionSearchInput.TryBuild("viewer", input, AiVersionLookupModels.ClaudeOpus56Candidate, AiVersionSearchTerms.Limits, out AiVersionLookupRequest? search));
+        StringAssert.Contains(script, "$worstCasePerApp = " + search!.WorstCase(prices).Value.ToString(CultureInfo.InvariantCulture) + "\n");
+        Assert.IsLessThan(1_000_000, search.WorstCase(prices).Value, "the script tells the owner to set $1 per request");
+        StringAssert.Contains(script, "$outputLimit = " + AiVersionSearchTerms.Limits.MaximumOutputTokens.ToString(CultureInfo.InvariantCulture) + "\n");
         StringAssert.Contains(script, "$model = '" + AiVersionLookupModels.DefaultModelId + "'\n");
         StringAssert.Contains(script, "$credentialTarget = '" + AdvisoryAiProviders.Anthropic.CredentialTarget + "'\n");
         StringAssert.Contains(script, "$pricingPage = '" + AdvisoryAiProviders.Anthropic.PricingPage.AbsoluteUri + "'\n");
@@ -79,13 +86,15 @@ public sealed class ClaudeHostTestScriptTests
             StringAssert.Contains(record, "- New version available: 1", output);
             StringAssert.Contains(record, "- Up to date: 0");
             StringAssert.Contains(record, "- Couldn't tell: 3");
-            StringAssert.Contains(record, "- Spending rules after the test: per request $0.2500, per month $200.0000, test used $0.1200 of $1.0000, earlier use NotEstablished, paused for review no");
+            StringAssert.Contains(record, "- Spending rules after the test: per request $0.2500, per month $200.0000, test used $0.1200 of $10.0000, earlier use NotEstablished, paused for review no");
             StringAssert.Contains(record, "- WinGet comparison: agree 1, disagree 1, unknown 1");
             StringAssert.Contains(record, "- Ran out of output: 2");
             StringAssert.Contains(record, "- Requests to Claude: 2 (Settled 1, Uncertain 1)");
-            StringAssert.Contains(record, "- Cost as PC Steward counts it: $0.1200");
-            StringAssert.Contains(record, "- Output tokens per request: lowest 812, average 812, highest 812");
-            StringAssert.Contains(record, "| Example \u00C9ditor | 1.4.2 | 1.5.0 | Example / Editor 1.5.0 | 812 |");
+            StringAssert.Contains(record, "- Web searches: 2");
+            StringAssert.Contains(record, "- Cost as PC Steward counts it: $0.1200, dearest request $0.1000");
+            StringAssert.Contains(record, "- Input tokens per request: lowest 9000, average 9000, highest 9000");
+            StringAssert.Contains(record, "- Output tokens per request: lowest 812, average 812, highest 812 (the limit is 8192, thinking included)");
+            StringAssert.Contains(record, "| Example \u00C9ditor | 1.4.2 | 1.5.0 | www.example.com | Example / Editor 1.5.0 | 812 |");
             StringAssert.Contains(record, "- 1, Claude ran out of output (OutputLimitReached): viewer");
             StringAssert.Contains(record, "- 2, not sent to Claude: paid requests are paused (SpendingPaused): paused, paused-too");
             Assert.IsFalse(record.Contains("last-week", StringComparison.Ordinal), "only this test's results are recorded");
@@ -105,9 +114,9 @@ public sealed class ClaudeHostTestScriptTests
         SqliteDatabase store = new(path);
         await store.MigrateAsync(CancellationToken.None);
         await store.PromoteAsync([new CanonicalProduct(Guid.NewGuid(), "editor", "Example \u00C9ditor")], [], CancellationToken.None);
-        AiVersionFinding editor = new("editor", AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "1.4.2", "1.5.0", "Example |\nEditor 1.5.0", AiVersionSourceOrigin.AppUpdateInfoUrl,
-            new Uri("https://www.example.com/download"), new Uri("https://www.example.com/download"), now, 200, new string('a', 64), "claude-opus-5-6", now)
-        { ReadBy = AiVersionReadMethod.ModelQuote, ModelOutputTokens = 812 };
+        AiVersionFinding editor = new("editor", AiVersionVerdict.NewerVersionFound, AiVersionReason.None, "1.4.2", "1.5.0", "Example |\nEditor 1.5.0", AiVersionSourceOrigin.WebSearch,
+            new Uri("https://www.example.com/download"), new Uri("https://www.example.com/download"), now, null, null, "claude-opus-5-6", now)
+        { ReadBy = AiVersionReadMethod.WebSearch, ModelOutputTokens = 812 };
         await store.SaveFindingsAsync([
             editor with { StableProductKey = "last-week", CheckedAtUtc = now.AddDays(-7) },
             editor,
@@ -120,14 +129,16 @@ public sealed class ClaudeHostTestScriptTests
             agrees with { StableProductKey = "differs", WingetVersion = "2.1", Outcome = AiVersionShadowOutcome.Disagrees },
             agrees with { StableProductKey = "ran-out", Outcome = AiVersionShadowOutcome.Unknown, Verdict = AiVersionVerdict.Unknown, Reason = AiVersionReason.OutputLimitReached, PageVersion = null }], CancellationToken.None);
 
+        Guid searched = Guid.NewGuid();
         string at = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
-        string request = "INSERT INTO ai_requests(request_id,period,model_id,model_profile_version,tariff_version,settings_version,input_token_bound,max_output_tokens,reservation,committed,first_live_test,state,reason,above_reservation,reserved_at,output_tokens) VALUES ";
+        string request = "INSERT INTO ai_requests(request_id,period,model_id,model_profile_version,tariff_version,settings_version,input_token_bound,max_output_tokens,reservation,committed,first_live_test,state,reason,above_reservation,reserved_at,input_tokens,output_tokens) VALUES ";
         await using SqliteConnection connection = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         await connection.OpenAsync();
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = $"INSERT INTO ai_tariffs VALUES (1,'claude-opus-5-6','standard',4000000,200000,20000000,'{at}'); " +
-            request + $"('{Guid.NewGuid():D}',202612,'claude-opus-5-6',1,1,1,16384,2048,110000,20000,1,'Settled','Settled',0,'{at}',812); " +
-            request + $"('{Guid.NewGuid():D}',202612,'claude-opus-5-6',1,1,1,16384,2048,110000,100000,1,'Uncertain','Timeout',0,'{at}',NULL);";
+            request + $"('{searched:D}',202612,'claude-opus-5-6',1,1,1,150000,8192,783840,20000,1,'Settled','Settled',0,'{at}',9000,812); " +
+            $"INSERT INTO ai_request_extras VALUES ('{searched:D}',2,0,0); " +
+            request + $"('{Guid.NewGuid():D}',202612,'claude-opus-5-6',1,1,1,150000,8192,783840,100000,1,'Uncertain','Timeout',0,'{at}',NULL,NULL);";
         await command.ExecuteNonQueryAsync();
     }
 
