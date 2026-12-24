@@ -458,8 +458,8 @@
 `FR-UPD-15`, `TM-03/04/13`; ADR-022, ADR-033; security review H1; [plan](../review/TASK_50_NATIVE_HELPER_REDEPLOY_PLAN.md).
 
 - **Evidence plan.** CB3.3 and CB3.9 native-image checks (PE32+, no CLR header, no managed helper file); C3 probe re-run on the native helper.
-- **Tests.** Security `OwnerOnlySigningDiagnosticCiTests.NativeHelperSigningDiagnosticJobIsInformationalReadOnlyAndBuildsThisCommit`; CI `native-helper-signing-diagnostic`.
-- **CB3.7c toolchain check** (Codex security review of PR #32; owner decision 2026-11-10). `scripts/Test-OwnerBuildToolchain.ps1` against `docs/review/task50-owner-build-toolchain-pins.json` (from `scripts/Get-OwnerBuildToolchainPins.ps1`). Tests: Security `OwnerBuildToolchainCheckTests`; CI `owner-build-toolchain-check` (`scripts/Test-OwnerBuildToolchainCI.ps1`: passes on the official toolchain, stops on each planted change).
+- **Tests.** Security `OwnerOnlySigningDiagnosticCiTests.NativeHelperSigningDiagnosticJobIsInformationalReadOnlyAndBuildsThisCommit`; CI `native-helper-signing-diagnostic` (on demand only since 2026-12-24).
+- **CB3.7c toolchain check** (Codex security review of PR #32; owner decision 2026-11-10). `scripts/Test-OwnerBuildToolchain.ps1` against `docs/review/task50-owner-build-toolchain-pins.json` (from `scripts/Get-OwnerBuildToolchainPins.ps1`). Tests: Security `OwnerBuildToolchainCheckTests`; CI `owner-build-toolchain-check` (on demand only since 2026-12-24; `scripts/Test-OwnerBuildToolchainCI.ps1`: passes on the official toolchain, stops on each planted change).
 # Task 50 — Native AOT elevated helper (ADR-033)
 
 `FR-UPD-15`, `TM-03/04/13`; ADR-022, ADR-033; security review H1.
@@ -562,7 +562,7 @@
 - Recovery R2/R3 (2026-11-06): `FR-UPD-15`, `TM-03/04/07/13`, ADR-022. The fresh v2 install is Validated and R3 passed (signer `473DB701…`, database unchanged). This closes Part B.
 - Recovery plan §6 (2026-11-05): `FR-UPD-15`, `TM-03/04/07/13`, ADR-022. Exact R2-prep/R2-exec/R3 blocks pinned to `385efe0`; R1 PASS recorded.
 - B-exec recovery plan rev 1 (2026-11-05): `FR-UPD-15`, `TM-03/04/07/13`, ADR-022 — [plan](../review/TASK_50_RECOVERY_PLAN.md). CI evidence: trusted-root signing is Valid, untrusted is `UnknownError`. Stages R1 (remover, owner console), R2 (fresh-install mode, packaged-process refusal, installer status diagnostics) and R3 (read-only checks); not approved.
-- B-exec signing diagnosis (2026-11-05): `FR-UPD-15`, `TM-03/TM-13`, ADR-022. The informational CI job `owner-only-signing-diagnostic` (`scripts/Test-OwnerOnlySigningDiagnosticCI.ps1`) is guarded by `OwnerOnlySigningDiagnosticCiTests`; the hypotheses are in [the failure record](../failures/task-50-part-b-exec.md).
+- B-exec signing diagnosis (2026-11-05): `FR-UPD-15`, `TM-03/TM-13`, ADR-022. The informational CI job `owner-only-signing-diagnostic` (on demand only since 2026-12-24; `scripts/Test-OwnerOnlySigningDiagnosticCI.ps1`) is guarded by `OwnerOnlySigningDiagnosticCiTests`; the hypotheses are in [the failure record](../failures/task-50-part-b-exec.md).
 - Plan rev 2.1 / handover rev 2 (2026-11-03): B-prep review disposition (`FR-UPD-15`, `TM-03/04/06/07/13`): child stdin isolation, B0.2 Git stderr capture, B0.1 Git-hook stop, NuGetAudit B1 stop, §10 Git list and approval 1a effects. Docs only.
 
 # Task 50 — ADR-031 client-route admission gates (design §8.6/§8.7)
