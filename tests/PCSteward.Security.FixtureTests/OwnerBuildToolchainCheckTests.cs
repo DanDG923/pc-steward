@@ -21,6 +21,7 @@ public sealed class OwnerBuildToolchainCheckTests
         int next = workflow.IndexOf("\n  owner-only-candidate-builder:\n", job, StringComparison.Ordinal);
         Assert.IsTrue(next > job, "the toolchain-check job must come before owner-only-candidate-builder");
         string section = workflow[job..next];
+        StringAssert.Contains(section, "if: github.event_name == 'workflow_dispatch'", "on demand only: the Task 50 redeploy is finished");
         StringAssert.Contains(section, "runs-on: windows-latest");
         StringAssert.Contains(section, "continue-on-error: true");
         StringAssert.Matches(section, new Regex(@"permissions:\s+contents: read"));

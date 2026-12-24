@@ -17,6 +17,7 @@ public sealed class OwnerOnlySigningDiagnosticCiTests
         int job = workflow.IndexOf("  owner-only-signing-diagnostic:\n", StringComparison.Ordinal);
         Assert.IsTrue(job > 0, "the informational signing-diagnostic job is missing");
         string section = workflow[job..];
+        StringAssert.Contains(section, "if: github.event_name == 'workflow_dispatch'", "on demand only: the Task 50 redeploy is finished");
         StringAssert.Contains(section, "runs-on: windows-latest");
         StringAssert.Contains(section, "continue-on-error: true");
         StringAssert.Matches(section, new System.Text.RegularExpressions.Regex(@"permissions:\s+contents: read"));
@@ -37,6 +38,7 @@ public sealed class OwnerOnlySigningDiagnosticCiTests
         int next = workflow.IndexOf("\n  owner-only-signing-diagnostic:\n", job, StringComparison.Ordinal);
         Assert.IsTrue(next > job, "the native-helper job must come before owner-only-signing-diagnostic");
         string section = workflow[job..next];
+        StringAssert.Contains(section, "if: github.event_name == 'workflow_dispatch'", "on demand only: the Task 50 redeploy is finished");
         StringAssert.Contains(section, "runs-on: windows-latest");
         StringAssert.Contains(section, "continue-on-error: true");
         StringAssert.Matches(section, new System.Text.RegularExpressions.Regex(@"permissions:\s+contents: read"));
