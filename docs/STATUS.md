@@ -1,3 +1,7 @@
+**Native AOT check no longer builds the old helper (2026-12-24; script only; no host action, no release).** Requirements: `NFR-MNT-01`, ADR-033.
+- **What:** `Test-ElevatedHelperNativeAotCI.ps1` no longer publishes and runs a framework-dependent helper as a comparison. Every check that can fail the job is unchanged.
+- **Why:** the comparison stood for "today's helper", but the shipped helper has been native since ADR-033 was implemented. It could never fail the job and took about 42 s per run.
+
 **CI stops superseded pull request runs (2026-12-24; workflow only; no host action, no release).** Requirements: `NFR-MNT-01`.
 - **What:** a newer push to a pull request now cancels the run it replaces. No job, gate or test changed. The three required checks still run in full on the newest commit.
 - **Why:** of 312 pull request runs between 12 November and 22 December, 111 were still running when the next push arrived. They used about 1,160 runner-minutes after that point.

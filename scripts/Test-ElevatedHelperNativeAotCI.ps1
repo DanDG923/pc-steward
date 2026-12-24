@@ -4,7 +4,7 @@ param()
 # Security review H1 follow-up (owner decision 2026-11-06: Native AOT helper before G9-T1), feasibility evidence only.
 # Compiles PCSteward.ElevatedHelper with Native AOT into a scratch folder, lists every IL trim/AOT warning, checks the
 # output has no managed runtime or PCSteward assemblies, then starts the native image (never elevated, never connected to
-# anything) with .NET runtime settings in its environment beside the same checks on a framework-dependent publish:
+# anything) with .NET runtime settings in its environment:
 #   - DOTNET_GCName (a GC DLL the CoreCLR runtime would load) and DOTNET_EnableEventPipe/DOTNET_EventPipeOutputPath (a file
 #     the CoreCLR runtime would write) must have no effect on the native image, which must reach its own environment
 #     check and exit 20;
@@ -12,7 +12,6 @@ param()
 #     checks (hosted runners are elevated) and stop at the next one, exit 21 (no desktop beside the helper), so 20 above is
 #     the environment check and nothing else; no pipe is ever opened. Protocol 1 is retired (D4b stage 3) and any protocol-1
 #     line also ends with 20, so it cannot tell the two refusals apart;
-#   - the framework-dependent control shows what the same settings do to today's helper;
 #   - the native image is a Windows-subsystem program, so no console window opens after the UAC prompt.
 # Writes only into one fixed new folder, artifacts\helper-native-aot under this checkout, and deletes nothing: an existing
 # folder there stops the run (remove it by hand). Changes no repository file, certificate store, install or deployment. The
@@ -24,7 +23,6 @@ if (Test-Path -LiteralPath $OutputRoot) { throw "The output folder already exist
 New-Item -ItemType Directory -Path $OutputRoot -ErrorAction Stop | Out-Null
 $project = Join-Path $repository 'src\PCSteward.ElevatedHelper\PCSteward.ElevatedHelper.csproj'
 $aotOut = Join-Path $OutputRoot 'aot'
-$fdOut = Join-Path $OutputRoot 'framework-dependent'
 $refusedExitCode = 20
 $noDesktopExitCode = 21
 # Well-formed protocol-2 bootstrap arguments naming nothing that exists (pid 4 is the System process).
@@ -45,8 +43,6 @@ function Invoke-Publish([string]$Name, [string[]]$Arguments) {
 # reports every warning on code the helper actually reaches, which is what this check lists.
 $aot = Invoke-Publish 'publish-aot' @('publish', $project, '--configuration', 'Release', '--runtime', 'win-x64',
     '-p:PublishAot=true', '-p:EnableAotAnalyzer=false', '-p:EnableTrimAnalyzer=false', '-p:EnableSingleFileAnalyzer=false', '-p:TrimmerSingleWarn=false', '-p:IlcTreatWarningsAsErrors=false', '-p:ILLinkTreatWarningsAsErrors=false', '-p:IlcGenerateMapFile=false', '--output', $aotOut, '--disable-build-servers')
-$fd = Invoke-Publish 'publish-framework-dependent' @('publish', $project, '--configuration', 'Release', '--runtime', 'win-x64',
-    '--self-contained', 'false', '-p:PublishAot=false', '--output', $fdOut, '--disable-build-servers')
 
 # A child started with the given extra settings and every inherited .NET runtime name removed (the runner's own DOTNET_ROOT
 # and similar would otherwise trip the helper's environment check in every run).
@@ -70,7 +66,6 @@ function Invoke-Helper([string]$Image, [hashtable]$Extra) {
 $results = [ordered]@{}
 $failures = [Collections.Generic.List[string]]::new()
 $aotImage = Join-Path $aotOut 'PCSteward.ElevatedHelper.exe'
-$fdImage = Join-Path $fdOut 'PCSteward.ElevatedHelper.exe'
 
 if ($aot.ExitCode -ne 0 -or !(Test-Path -LiteralPath $aotImage)) { $failures.Add("native AOT publish failed (exit $($aot.ExitCode))") }
 else {
@@ -104,15 +99,6 @@ else {
     if ($results.aotEventPipe.ExitCode -ne $refusedExitCode) { $failures.Add("native image with EventPipe settings exited $($results.aotEventPipe.ExitCode), not $refusedExitCode") }
     if ($results.aotEventPipeFileWritten) { $failures.Add('native image wrote the EventPipe output file') }
     if ($results.aotNoSettings.ExitCode -ne $noDesktopExitCode) { $failures.Add("native image with a clean environment exited $($results.aotNoSettings.ExitCode), not $noDesktopExitCode") }
-}
-
-if ($fd.ExitCode -eq 0 -and (Test-Path -LiteralPath $fdImage)) {
-    # Control only (never fails the job): today's framework-dependent helper under the same settings.
-    $fdEventPipeFile = Join-Path $OutputRoot 'framework-dependent-eventpipe.nettrace'
-    $results.controlNoSettings = Invoke-Helper $fdImage @{}
-    $results.controlGcName = Invoke-Helper $fdImage @{ DOTNET_GCName = 'pcsteward-missing-gc.dll' }
-    $results.controlEventPipe = Invoke-Helper $fdImage @{ DOTNET_EnableEventPipe = '1'; DOTNET_EventPipeOutputPath = $fdEventPipeFile }
-    $results.controlEventPipeFileWritten = Test-Path -LiteralPath $fdEventPipeFile
 }
 
 $results.failures = @($failures)
