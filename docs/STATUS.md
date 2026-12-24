@@ -1,3 +1,7 @@
+**CI stops superseded pull request runs (2026-12-24; workflow only; no host action, no release).** Requirements: `NFR-MNT-01`.
+- **What:** a newer push to a pull request now cancels the run it replaces. No job, gate or test changed. The three required checks still run in full on the newest commit.
+- **Why:** of 312 pull request runs between 12 November and 22 December, 111 were still running when the next push arrived. They used about 1,160 runner-minutes after that point.
+
 **Release script checkout cleanup (2026-12-04; script, tests and docs; no host action, no release).** Requirements: `TM-19`, ADR-032 revision 2 §12. Owner, after 0.1.22 was published: "All done, outside of the clean up bit failed again", then "Yes please" to fixing it.
 - **Cause**, reproduced outside OneDrive with plain git: OneDrive marks folders read-only, and `git worktree remove` cannot delete a read-only folder in the checkout's record under `.git\worktrees`. It exits 255, deleting the checkout but leaving the record. `git worktree prune` fails the same way but exits 0.
 - **Fix:** `Remove-PCStewardCheckout` now clears the read-only flag on that record's folders only (it deletes nothing itself), runs `git worktree prune`, and warns only if the checkout or its record is still there.
