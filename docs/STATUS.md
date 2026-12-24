@@ -1,3 +1,17 @@
+**Three Task 50 diagnostics run on demand only (2026-12-24; workflow, tests and docs; no host action, no release).** Requirements: `FR-UPD-15`, `TM-03/TM-13`, `NFR-MNT-01`.
+- **What:** `owner-build-toolchain-check`, `native-helper-signing-diagnostic` and `owner-only-signing-diagnostic` no longer run on pull requests. Start them with Run workflow on CI, which runs every job. All three were informational (`continue-on-error`) and none is a required check.
+- **Why:** they supported the Task 50 owner-only redeploy, which is finished (`docs/review/TASK_50_CLEANUP.md` §1). Two of them rebuild fixed old commits. Together they take about 9.7 of the 35.7 runner-minutes in a median run.
+- **Still covered on every pull request:** `owner-only-candidate-builder` builds the candidate with the pinned toolchain, and `msi-install-test` signs, installs, upgrades and removes it.
+- **No longer seen on every pull request:** a runner-image change that affects the old installer's `Set-AuthenticodeSignature` call.
+
+**Native AOT check no longer builds the old helper (2026-12-24; script only; no host action, no release).** Requirements: `NFR-MNT-01`, ADR-033.
+- **What:** `Test-ElevatedHelperNativeAotCI.ps1` no longer publishes and runs a framework-dependent helper as a comparison. Every check that can fail the job is unchanged.
+- **Why:** the comparison stood for "today's helper", but the shipped helper has been native since ADR-033 was implemented. It could never fail the job and took about 42 s per run.
+
+**CI stops superseded pull request runs (2026-12-24; workflow only; no host action, no release).** Requirements: `NFR-MNT-01`.
+- **What:** a newer push to a pull request now cancels the run it replaces. No job, gate or test changed. The three required checks still run in full on the newest commit.
+- **Why:** of 312 pull request runs between 12 November and 22 December, 111 were still running when the next push arrived. They used about 1,160 runner-minutes after that point.
+
 **V3: Claude searches the web for each app's latest version (2026-12-22; branch `v3/ce-plus`; code, tests, script and docs; no paid request, no release).** Requirements: `FR-AIV-12`, `FR-AIV-01`, `FR-AIV-07` to `FR-AIV-09`, `FR-BUD-01`, ADR-038 revision 5.
 - **What:** the owner chose "Let Claude search" after a test in which most apps named no page. Each app without an update source gets one Claude request with Anthropic's web search tool (at most 2 searches), and PC Steward says "New version available", "Up to date" or "Couldn't tell". It opens no page unless the owner saved one. Store apps, parts of Windows and Steam games are left out. The page shows which app it is on, saves each answer at once and has a "Stop after this app" button.
 - **Money:** a check stops before it could cost more than $8, a WinGet comparison $2.50. One app reserves up to about $0.78, so the per-request limit in Settings must be raised to $1. The Claude test build's fixed total is now $10 instead of $1 (ADR-029, accepted by merging).
