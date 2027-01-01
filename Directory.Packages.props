@@ -10,7 +10,7 @@
     <PackageVersion Include="MSTest.TestFramework" Version="4.5.3" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageVersion Include="Microsoft.WindowsPackageManager.ComInterop" Version="1.29.380" />
-    <PackageVersion Include="Microsoft.WindowsPackageManager.InProcCom" Version="1.29.380" />
+    <PackageVersion Include="Microsoft.WindowsPackageManager.InProcCom" Version="1.30.320" />
     <PackageVersion Include="OpenAI" Version="2.15.0" />
     <PackageVersion Include="System.ClientModel" Version="1.16.0" />
     <!-- The native SQLite engine Microsoft.Data.Sqlite 11 brings (via SQLitePCLRaw 3) is 3.53.4, older than the 3.54.0 shipped before; pinned forward (owner decision 2026-12-04). -->
